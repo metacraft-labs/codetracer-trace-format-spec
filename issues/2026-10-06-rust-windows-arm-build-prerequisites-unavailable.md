@@ -1,6 +1,7 @@
 # Rust Windows ARM build prerequisites unavailable
 
-Status: Open; genuine required-job failures, no native repair qualified.
+Status: Open. The runner image now has MSVC (2026-11-12, below). The
+native-ARM64 qualification and the CMake half are still open.
 
 At Rust format PR65 head `f39e71016715b4ba67b626f4c971acfd6a766977`,
 the native Windows ARM job `111211182915` tested merge
@@ -42,3 +43,44 @@ extraction, runtime/version, Cap'n Proto compatibility, MSVC provisioning or
 complete Windows qualification. The owning prerequisite design remains
 pending substantive review; no workflow, compiler/source pin or consumer
 dependency transition has been applied.
+
+## 2026-11-12: VS Build Tools added to the eph-win-arm64 image
+
+What was done. The missing `vswhere.exe` / `link.exe` were a runner-image
+defect, and the fix was made there:
+
+- gosti `bc66c30` (on `agents`): the `windows-arm-base` golden recipe now
+  installs Visual Studio 2022 Build Tools 17.14.37710.0. The pin lives in
+  `guest-recipes/lib/vs-buildtools.pins`: a fixed-version bootstrapper with a
+  sha256 pin and an Authenticode check, the same pin infra's x64
+  `win-ci-vm-001` uses. The install includes `Workload.VCTools`,
+  `VC.Tools.x86.x64`, `VC.Tools.ARM64` and `Windows11SDK.26100`, with
+  `--includeRecommended`. The headless golden build now refuses to sysprep
+  an image unless `assert-vs-buildtools.ps1` passes. The gate requires that
+  vswhere finds every component and that `link.exe`, `cl.exe` and the CRT
+  are present for both x64 and arm64.
+- The golden `win-arm-runner-20261112T163549Z` was baked on m3 from that
+  commit and promoted through infra PR #2303 (`darwin.nix`
+  `qemuWindowsArmGoldenBuild`).
+- Measured on a clone of that golden: `vswhere` reports
+  `C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools` with
+  version 17.14.37710.0. The default MSVC toolset is 14.44.35207, with Hostarm64,
+  Hostx64 and Hostx86 host directories. `cl` and `link` built and ran x64
+  (machine 0x8664) and arm64 (0xAA64) executables.
+
+What remains open:
+
+- **Native ARM64 qualification.** Jobs still run an x64 Rust toolchain
+  under emulation (rustc host `x86_64-pc-windows-msvc`), and it now finds
+  MSVC through `VC.Tools.x86.x64`. That is not the native ARM MSVC
+  qualification this issue requires. reprobuild must still select a native
+  `aarch64-pc-windows-msvc` toolchain and native host tools. The ARM64
+  toolset is now on the image for that, but nothing selects it yet.
+- **The toolset version.** The locked Codetracer helper declares MSVC
+  toolset 14.51.36231. The image carries 14.44.35207, from VS 2022 17.14,
+  the version infra's x64 runners pin. Whether the helper accepts it or only
+  warns has to be confirmed on the next `eph-win-arm64` run of job
+  `111211183222`'s workflow.
+- **CMake for the Cap'n Proto bootstrap** (job `111211182915`) is unchanged.
+- Neither required job has been re-run against the new image yet.
+
