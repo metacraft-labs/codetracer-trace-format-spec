@@ -108,3 +108,41 @@ adopts and that rule keeps the builtin redaction. A regression test belongs in
 `codetracer-trace-format/codetracer_trace_filter/src/engine.rs` `mod tests`, next to
 `applies_pkg_rule_to_classified_scope`. It needs the expected-result fixtures that the spec
 change would add.
+
+**In the suite since 2026-11-29, as a strict expected failure.**
+
+- Test: codetracer-trace-format `codetracer_trace_filter/src/engine.rs` `mod tests`,
+  `expected_failure_a_later_exec_only_rule_keeps_an_earlier_redaction`, with the control
+  `control_builtin_redaction_alone_redacts_the_secret` and the helper
+  `classify_password_through_chain`. Commit `977a7be` on `agents` (a fast-forward from
+  `47fdf93`; branch `spec-review/trace-filter-redaction-survives-composition`).
+- Shape: the probe's two filters, written as two files of one project's `.codetracer/` and loaded
+  in chain order with `TraceFilterConfig::from_paths`. Fixture assertions: the composed scope is
+  traced and the project filter's rule matched last. The property: `password` classifies as
+  `Redact`. It is the `Expected` above ("must not stop redacting it"), not a whole composition
+  rule: it holds under `inherit`, under keeping earlier patterns that a later rule does not
+  replace, and under any rule that relaxes a redaction only explicitly.
+- Marker: Rust has no expected-failure attribute. The test is `#[should_panic(expected = "DEFECT
+  STILL PRESENT: a later exec-only rule relaxed an earlier filter's redaction")]`, and only the
+  property's assertion uses that message. Fixed: nothing panics and libtest fails the test ("did
+  not panic as expected"). Fixture broken: the message differs and libtest fails it. When the
+  issue is fixed, drop `should_panic` and keep the test.
+- Command (codetracer-trace-format root, Linux x86_64, rustc 1.92.0 from the flake's dev shell):
+  `nix develop -c cargo test -p codetracer_trace_filter --lib redaction -- --nocapture`
+
+  ```text
+  test engine::tests::control_builtin_redaction_alone_redacts_the_secret ... ok
+  assertion `left == right` failed: DEFECT STILL PRESENT: a later exec-only rule relaxed an earlier filter's redaction
+    left: Allow
+   right: Redact
+  test engine::tests::expected_failure_a_later_exec_only_rule_keeps_an_earlier_redaction - should panic ... ok
+  test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 16 filtered out
+  ```
+
+- Not vacuous: in a disposable worktree, `classify` was changed to replace `patterns` only when
+  the matching rule has value patterns. The test then failed with `note: test did not panic as
+  expected`, and the control and the crate's other 16 tests stayed green.
+- Not covered: the `[scope]` defaults of later files (`"inherit"` and an explicit
+  `default_value_action`), a later rule with a `value_default` and no patterns, and the `Drop`
+  filtering of earlier sources' patterns. Each of those waits on the composition rule the spec
+  adopts.
