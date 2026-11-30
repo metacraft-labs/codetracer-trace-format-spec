@@ -768,9 +768,10 @@ A lookup that finds nothing re-reads the header and descends once more before it
 
 A node change goes to the file first (the slots, the hole fill) and to the node's mirror slot after
 (`seq` odd, payload, `seq` even). An attached reader reads a node's block from the file between two
-loads of that node's mirror `seq`, and reads the node again when they differ. *Not measured:* the
-KF-P runs followed the file alone, without the page (REPORT.md §3.3). §8.3, O-6, names the
-measurement.
+loads of that node's mirror `seq`, and reads the node again when they differ.
+`codetracer-trace-format-nim`'s `tests/test_keyed_b1.nim` checks this order, the hole fill
+included, at every write prefix with an attached and a file-only reader. Its cost at scale is
+§8.3, O-6.
 
 **Dead space:** none. No node is ever abandoned (REPORT.md §3.2, rule 4: 0).
 
@@ -1361,7 +1362,8 @@ Each item names its decision record. None blocks `CKF-4`. Each says what changes
     built (REPORT §9).
 - **O-6. B1's and H1's attached readers, and the hole fill (DR-2, DR-6).**
   - *Open:* the KF-P and KF-M runs followed the file alone, without the page (REPORT §3.3). So the
-    node and bucket mirrors and the hole fill of §5.8.0 are unmeasured.
+    cost of the node and bucket mirrors and of the hole fill of §5.8.0 is unmeasured. B1's
+    correctness at every write prefix is tested (§5.8.3, "Attached readers").
   - *Measurement:* KF-P2 at 2.6·10^5 and 1.6·10^7 pages, and KF-M at 10^6 markers, with the page
     attached and an attached follower:
     - the structural test of rule 2;
