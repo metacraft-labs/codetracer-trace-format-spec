@@ -40,7 +40,7 @@ This is what the debugger steps through. Each record is compact and fixed-size w
 | 4 | ThreadSwitch | thread_id: varint | 2 bytes |
 | 5 | ThreadStart | thread_id: varint | 2 bytes (legacy — present in the current canonical Nim writer; the spec intent is to infer this from the first ThreadSwitch to a new thread_id) |
 | 6 | ThreadExit | thread_id: varint | 2 bytes (legacy — present in the current canonical Nim writer; the spec intent is to infer this from the last step in a thread) |
-| 7 | DeltaColumn | delta: signed varint | 2 bytes (column-aware traces only) |
+| 7 | — | not allocated; a reader refuses it (§"Column stops are steps") | — |
 | 8 | SourceReload | reload_ordinal, changed_count, changed[], in_flight_frames (varints) | varies (only in containers declaring `FLAG_EXT_HAS_SOURCE_RELOAD`; see §"Source Reload Marker (Tag 0x08)") |
 
 **Every record in `steps.dat` is one exec record, and exec records are what
@@ -49,14 +49,15 @@ record N of `values.dat` (empty when the record carries no values), and the
 `first_step_id` / `last_step_id` of `calls.dat` and the `step_id` of
 `events.dat` are exec-record indices in the same numbering. A writer MUST
 advance that index for every record it writes to `steps.dat`, including the
-records that carry no position (tags 2–6 and 8) and `DeltaColumn`; a writer
+records that carry no position (tags 2–6 and 8); a writer
 that counted only position-bearing records would attribute every call
 boundary, value and I/O event after the first such record to the wrong exec
 record, with nothing in the container to reveal the drift. A *logical* step
 count, where a tool needs one, is a derived quantity: the number of step
-records (`AbsoluteStep`, `DeltaStep`), and no other exec record. `Raise`,
-`Catch`, the thread records, `DeltaColumn` and `SourceReload` are not steps
-(§"Which exec records are steps"), and a reader that reports a step count --
+records (`AbsoluteStep`, `DeltaStep`), and no other exec record. A stop at another
+column of the line the previous step is on is a step like any other (§"Column
+stops are steps"). `Raise`, `Catch`, the thread records and `SourceReload` are
+not steps (§"Which exec records are steps"), and a reader that reports a step count --
 `ct-print`'s totals, a C ABI accessor, a debugger's step counter -- MUST NOT
 count them. The exec-record count stays available beside it, under its own
 name, for the readers that index the other streams by it.
@@ -300,7 +301,7 @@ Events are no longer in a single stream. Each event type belongs to exactly one 
 | 4 | `ThreadSwitch` | `thread_id: varint` | Execution switched to a different thread |
 | 5 | `ThreadStart` | `thread_id: varint` | Legacy — current canonical Nim writer emits this; spec intent is to infer from first ThreadSwitch |
 | 6 | `ThreadExit` | `thread_id: varint` | Legacy — current canonical Nim writer emits this; spec intent is to infer from last step |
-| 7 | `DeltaColumn` | `delta: signed varint` | Column-only step within the current line; emitted only when the trace's `meta.dat` `FLAG_HAS_COLUMN_AWARE_STEPS` bit is set (see §"Source Location Addressing") |
+| 7 | — | — | Not allocated. No writer emits it, and a reader refuses it, naming the tag: a stop at another column of a line is an ordinary step (§"Column stops are steps") |
 | 8 | `SourceReload` | `reload_ordinal: varint`, `changed_count: varint`, `changed_count` × (`old_path_id`, `new_path_id`, `generation`: varint), `in_flight_frames: varint` | Source files were reloaded under new path ids; allowed only when `meta.dat` declares `FLAG_EXT_HAS_SOURCE_RELOAD` (see §"Source Reload Marker (Tag 0x08)") |
 
 #### Source Reload Marker (Tag 0x08)
@@ -352,7 +353,7 @@ Requirements:
 * **It occupies an exec record and nothing else.** Like the thread records it
   owns an (empty) value record and advances the exec-record index. It carries
   no `global_position_index`, does not change the running position a following
-  `DeltaStep` or `DeltaColumn` is relative to, and is not a step: a reader
+  `DeltaStep` is relative to, and is not a step: a reader
   MUST NOT resolve it to a source location or count it as a logical step.
 
 ### Value Stream Events (`values.dat`)
@@ -1046,9 +1047,9 @@ A delta is written only where it is strictly shorter than the position itself; o
 These rules are normative for writers: two writers given the same recording write the same
 `steps.dat`, byte for byte. They bind readers only where §"Reading" says so.
 
-**The cursor.** Position records -- `AbsoluteStep` (0), `DeltaStep` (1) and `DeltaColumn` (7) --
-each leave a running position, the *cursor*, at the position they denote. Every other record
-(tags 2-6 and 8) leaves it where it was. There is one cursor for the whole stream, whatever thread a
+**The cursor.** Position records -- `AbsoluteStep` (0) and `DeltaStep` (1) -- each leave a running
+position, the *cursor*, at the position they denote. Every other record (tags 2-6 and 8) leaves it
+where it was. There is one cursor for the whole stream, whatever thread a
 record belongs to, and it does not survive a chunk boundary: each `steps.dat` chunk (§"Chunked
 Compression") starts without one.
 
@@ -1058,19 +1059,20 @@ Compression") starts without one.
    records precede it in the chunk: a chunk that opens with a `ThreadSwitch` or a `Raise` still has
    its first position written absolute.
 2. Otherwise, with `d = p - cursor`: if the varint of `zigzag(d)` is strictly shorter than the
-   varint of `p`, it is a delta -- a `DeltaColumn` when the recorder registered it as a column step,
-   a `DeltaStep` otherwise.
+   varint of `p`, it is a `DeltaStep`.
 3. Otherwise -- the position's varint is no longer than the delta's -- it is an `AbsoluteStep`.
 
-So each record takes the shorter encoding, and a tie goes to the `AbsoluteStep`.
+So each record takes the shorter encoding, and a tie goes to the `AbsoluteStep`. The encoding
+never decides whether a record is a step: both forms are steps, and a stop at another column of the
+line the previous step is on is encoded by the same rule as any other (§"Column stops are steps").
 
 There is no other case. In particular, calls, returns, thread switches and source reloads force
 nothing: a position after a call is written by rule 2 or 3 like any other.
 
 **Reading.** A reader decodes a chunk by itself, starting without a cursor:
 
-- A `DeltaStep` or `DeltaColumn` that comes before the chunk's first `AbsoluteStep` has nothing to
-  be relative to. A reader MUST refuse it, naming the chunk; it MUST NOT resolve it against `0`, and
+- A `DeltaStep` that comes before the chunk's first `AbsoluteStep` has nothing to be relative
+  to. A reader MUST refuse it, naming the chunk; it MUST NOT resolve it against `0`, and
   MUST NOT carry a cursor over from the previous chunk. Either would turn a damaged or non-conforming
   chunk into well-formed positions that were never recorded.
 - After the anchor a reader accepts both forms wherever they occur. Which form a writer chose is the
@@ -1100,79 +1102,42 @@ examples plus larger programs in each language: 5.6 million exec records.
   only when its first *record* was a step; every Ruby recording in the corpus has a first chunk that
   opens with a thread record followed by an unanchored delta.
 
-### Column Encoding — `DeltaColumn` (chosen)
+### Column stops are steps
 
-The column extension introduces a second axis (column) into step records. Two on-wire encodings were considered; the empirical benchmark in `tracing-formats-benchmarks` (`results/ctfs_column_extension/REPORT.md`, P6.2, 2026-06-10) **selected the separate `DeltaColumn` variant (Candidate A)** as the on-wire encoding. The losing candidate is documented below for archival reasons.
-
-#### Chosen — separate `DeltaColumn` variant (Tag 0x07)
-
-Adds a third step-event tag dedicated to column-only motion.
-
-```
-[Tag: 0x07] [delta: signed varint]
-Total: 2 bytes typical (1 tag + 1 varint for column delta ±63)
-```
-
-Semantics:
-
-* `DeltaColumn` advances the cursor's column within the current line. Line is unchanged.
-* When a `DeltaStep` (Tag 0x01) is decoded and it crosses a line boundary, the cursor's column is reset to column 1 of the new line. A subsequent `DeltaColumn` then advances within that new line.
-* A `DeltaStep` that does **not** cross a line boundary leaves the column at its previous value. (Encoders are free to emit either a `DeltaColumn` or a `DeltaStep` with a small column-only delta in that case; the result is identical because `global_position_index` is one-dimensional.)
-* An `AbsoluteStep` carries the full `(line, column)` through its varint and resets both axes.
-
-Wire-format properties:
-
-* **Tag allocation.** Tags 0x00-0x06 are already taken (AbsoluteStep, DeltaStep, Raise, Catch, ThreadSwitch, ThreadStart, ThreadExit — the last two are present in the current canonical Nim writer even though they are marked for future removal in §"Sketched Removals"). `DeltaColumn` is allocated to tag **0x07**. This avoids any conflict with existing event types and keeps the column extension entirely additive on the wire.
-* **Column-only step cost:** 2 bytes (1 tag + 1 zigzag varint).
-* **No size change on existing events.** `DeltaStep` and `AbsoluteStep` byte layouts are unchanged. Existing column-unaware readers see the new tag, fail the unknown-flag-bit check in `meta.dat`, and refuse to open the trace cleanly rather than misdecoding.
-
-#### Rejected — extended `DeltaStep` with column-delta flag bit (after P6.2 benchmark)
-
-**Status:** rejected after benchmark in `tracing-formats-benchmarks` P6.2. Empirically ~2× more expensive than the chosen `DeltaColumn` variant on every measured corpus (raw bytes/step +84% to +102% vs the line-only baseline, vs +1.9% to +20.3% for `DeltaColumn`). Retained here for archival / spec-history reasons only — writers MUST NOT emit this format; readers MUST NOT recognise it.
-
-Folds the column delta into the existing `DeltaStep` event by prefixing the body with a single-byte flag header.
+Every recorded stop is a step, whether the recorder stops once per line or at several columns of
+one line. A step is written as `AbsoluteStep` or `DeltaStep` by §"Encoding Rules"; there is no
+separate column record, and tag 7 is not allocated. In a column-aware trace a step's
+`global_position_index` addresses a `(line, column)` pair (§"Source Location Addressing"), so a stop
+at another column of the same line is a step whose delta is small. For `x = f(a) + g(b)`, recorded
+with stops at `f(a)` and at `g(b)`:
 
 ```
-[Tag: 0x01] [flag_byte: u8] [delta_line: signed varint] [delta_column: signed varint?]
+step n      AbsoluteStep or DeltaStep   ->  (line, column of f(a))
+step n + 1  DeltaStep(+k)               ->  (line, column of g(b))
 ```
 
-Semantics:
-
-* `flag_byte` low bit (`0x01`) — when set, `delta_column` follows after `delta_line`.
-* `flag_byte` bits 1-7 — reserved; must be zero in writers, must be tolerated as zero by readers.
-* `delta_line` is the signed line delta (same zigzag varint as the line-only baseline).
-* `delta_column`, when present, is the signed column delta from the previous step's column.
-* `AbsoluteStep` (Tag 0x00) carries a full `global_position_index` varint; the (line, column) decomposition happens at decode time as in §"Source Location Addressing".
-
-Wire-format properties:
-
-* **Single event per step regardless of axis.** No separate column-only event; a same-line step emits `delta_line = 0` and `delta_column ≠ 0`.
-* **Cost of a column-aware step:** `1 (tag) + 1 (flag) + varint(delta_line) + varint(delta_column)`. For a typical `delta_line = 0, delta_column = ±1` step this is **4 bytes** (vs 2 bytes for the line-only `DeltaStep` baseline) — a 2-byte regression for same-line steps.
-* **Cost of a line-only step (column extension on, no column change):** `1 (tag) + 1 (flag = 0) + varint(delta_line)` = **3 bytes** (vs 2 bytes baseline) — a 1-byte regression.
-* **Breaking change.** Pre-extension readers expect `tag(0x01) + signed_varint` directly; this format inserts a `flag_byte` before the varint. An old reader will misdecode the flag byte as the start of a varint (zigzag value 0 for `flag_byte = 0`, or some other small value) and then misalign permanently. The `meta.dat` column-extension flag (see §"Reader Behaviour and Back-Compat") MUST be checked before parsing the execution stream; readers that don't know the flag MUST refuse to open the trace.
-
-#### Comparison (archival)
-
-| Property | `DeltaColumn` (chosen) | Extended `DeltaStep` (rejected) |
-|----------|------------------------|--------------------------------|
-| Wire compatibility with line-only readers | Additive — new tag 0x07; old readers reject cleanly by `meta.dat` version | Breaking — flag-byte prefix shifts every `DeltaStep` body |
-| Column-only step cost | 2 bytes (separate event) | 4 bytes (flag + line delta = 0 + column delta) |
-| Line-only step cost | 2 bytes (unchanged) | 3 bytes (flag overhead) |
-| Mixed line+column step cost | 4 bytes (two events) | 4 bytes (one event) |
-| Encoder complexity | Low — pick one of two tags per step | Medium — flag-byte assembly per event |
-| Decoder complexity | Low — tag dispatch | Medium — flag-byte parsing per event |
-
-**Empirical result (P6.2, synthetic 100k-step corpora, raw bytes/step vs line-only baseline):**
-
-| Corpus | `DeltaColumn` | Extended `DeltaStep` |
-|--------|--------------:|---------------------:|
-| `python_co_positions`   | +4.6%  | +98.3%  |
-| `js_sourcemap_minified` | +1.9%  | +101.9% |
-| `cpp_dwarf`             | +18.3% | +86.0%  |
-| `rust_dwarf`            | +20.3% | +84.4%  |
-| `cairo`                 | +12.2% | +92.0%  |
-
-`DeltaColumn` wins on every corpus shape, including the within-line-heavy `js_sourcemap_minified` end and the line-transition-heavy `rust_dwarf` / `cpp_dwarf` end. See `tracing-formats-benchmarks/results/ctfs_column_extension/REPORT.md` for the full table and methodology.
+* **Step numbering counts every stop.** `logicalStepCount`, a step index saved in a link, a
+  bookmark or a test expectation, and a comparison of two traces all count each stop. No encoding
+  choice -- where a chunk boundary falls, a tie in §"Encoding Rules" -- changes how many steps a
+  recording holds or which one a step index names. A trace with column stops holds more steps than
+  a line-only trace of the same program, because it recorded more stops.
+* **The recording does not decide what "Next" means.** The replay engine's movement policy
+  chooses whether a step command moves to the next line or to the next stop within the line:
+  `codetracer-specs` `spec/GUI/Debugging-Features/Debugger-Controls.md` §"Source-line step-over"
+  and its statement-granularity controls. `FLAG_SUPPORTS_COLUMN_MOTIONS` (`internal-files.md`
+  §"Column-Aware Capability Flags") says whether a trace's stops are sharp enough for the
+  within-line policy.
+* **A reader refuses tag 7**, naming the tag and the chunk, as it refuses any tag this table does
+  not allocate. `meta.dat` version 8 is the version in which a column stop is a step; a reader
+  refuses every other version by name before it reads the step stream (`internal-files.md`
+  §"Version History").
+* **Cost.** A stop at another column of the same line is a `DeltaStep` with a one-byte delta for a
+  move of up to 63 columns: two bytes before compression, like a line step. A stop at a column of
+  another line is one step to that position. §"Column Extension Cost" has the measurements. A step
+  record with a separate column field (a flag byte, a line delta and a column delta) measured
+  +84% to +102% raw bytes per step over the line-only baseline on every corpus
+  (`tracing-formats-benchmarks` `results/ctfs_column_extension/REPORT.md`), which is why the
+  column lives in the one-dimensional position and not in a field of its own.
 
 ### paths.dat per-line offset table
 
@@ -1234,13 +1199,13 @@ The column extension is signalled by a flag bit in `meta.dat`. See `internal-fil
 
 * Per-line offset tables are present in `paths.dat` (Layout A — see §"paths.dat per-line offset table" and `internal-files.md` §"paths.dat Layout A").
 * Step records' `global_position_index` addresses `(line, column)` pairs, not lines.
-* The execution stream MAY contain `DeltaColumn` (tag 0x07) records that advance the cursor's column within the current line.
+* A stop at another column of a line is an ordinary step (§"Column stops are steps").
 
 When `FLAG_HAS_COLUMN_AWARE_STEPS` is clear (legacy default):
 
 * `global_position_index ≡ global_line_index` — single-axis line addressing.
 * No per-line offset tables.
-* Step records use the existing line-only `AbsoluteStep` / `DeltaStep` layout; `DeltaColumn` (tag 0x07) MUST NOT appear.
+* Step records address lines only.
 
 Reader rules:
 
@@ -1274,13 +1239,13 @@ Combined with Zstd compression on the already-compact delta stream, effective pe
 
 #### Column Extension Cost (empirical, P6.2)
 
-Measured on five synthetic 100k-step per-language step corpora (`python_co_positions`, `js_sourcemap_minified`, `cpp_dwarf`, `rust_dwarf`, `cairo`) with the chosen `DeltaColumn` encoding:
+Measured on five synthetic 100k-step per-language step corpora (`python_co_positions`, `js_sourcemap_minified`, `cpp_dwarf`, `rust_dwarf`, `cairo`), with each within-line move written as a two-byte record (a tag and a zigzag varint, the form a within-line `DeltaStep` has) and each move to a column of another line as a line step followed by such a record. A single `DeltaStep` to the position is never longer before compression than those two records, so the raw figures bound the cost from above:
 
 * **Step stream raw growth:** +1.9% to +20.3% over the line-only baseline (depending on within-line column-motion density). Best case JS-minified (almost all within-line, +1.9%); worst case Rust DWARF (mostly line transitions, +20.3%).
 * **Step stream after Zstd:** absolute cost stays under **1.0 byte/step** on every corpus (worst case 0.897 B/step on `js_sourcemap_minified`).
 * **`paths.dat` growth (Layout A):** per-line offset table adds roughly `line_count × 1-2 bytes` per file. For a 10K-line trace, ~10-20 KB total — typically <1% of total trace size.
 
-**Budget framing.** The earlier "≤10% total trace size increase" target was relative to a line-only baseline that compresses extraordinarily well (0.095-0.40 B/step after Zstd, dominated by `+1` line deltas that Zstd run-length-collapses). No column-aware encoding can stay within +10% of that figure, by construction. The correct budget formulation is in **absolute bytes-per-step**: column-aware traces under the chosen `DeltaColumn` encoding cost **< 1.0 B/step after Zstd** on every measured corpus, which on a 10M-step trace is on the order of ~10 MB of column data on top of the ~4 MB line-only baseline.
+**Budget framing.** The earlier "≤10% total trace size increase" target was relative to a line-only baseline that compresses extraordinarily well (0.095-0.40 B/step after Zstd, dominated by `+1` line deltas that Zstd run-length-collapses). No column-aware encoding can stay within +10% of that figure, by construction. The correct budget formulation is in **absolute bytes-per-step**: column-aware traces cost **< 1.0 B/step after Zstd** on every measured corpus, which on a 10M-step trace is on the order of ~10 MB of column data on top of the ~4 MB line-only baseline.
 
 The synthetic-corpus numbers are subject to revision once column-aware recorders ship (Python `co_positions`, DWARF column extraction, Cairo). Re-run the bench against real traces before treating the absolute figures as final.
 
@@ -1416,10 +1381,10 @@ writer has always done.
 
 Two tempting alternatives are both wrong, and both have shipped:
 
-**Do not park them on a `DeltaColumn`.** A `DeltaColumn` is a column-only nudge
-on the preceding step, not a logical step — `logicalStepCount` excludes it for
-exactly that reason. A value record written parallel to one sits at an exec
-index that no logical step occupies: it is unreachable from `variables_at` for
+**Do not park them on a record that is not a step.** A thread record, a raise,
+a catch or a source reload is not a step (§"Which exec records are steps"). A
+value record written parallel to one sits at an exec index that no step
+occupies: it is unreachable from `variables_at` for
 every step in the trace, so the values are written and then never readable. The
 container finalizes, decodes cleanly, holds one value record per exec index, and
 is *short* — see `conformance-testing.md` §"A record that is empty for two
@@ -1438,11 +1403,12 @@ column into a line-only address: a plausible position that is not a real one.
 
 ### Which exec records are steps
 
-Only a step record (`AbsoluteStep`, `DeltaStep`) opens a step. The other exec records -- a thread
+Only a step record (`AbsoluteStep`, `DeltaStep`) opens a step, and every step record does, a stop
+at another column of the line the previous step is on included. The other exec records -- a thread
 switch, start or exit, a raise or a catch, a source reload -- close the open step like a call or a
 return does, and each owns a value record that stays **empty**: values staged after one of them
 attach to the next step, like values staged after a call. A value written into such a record sits
-at an exec index `variables_at` never answers for, which is the `DeltaColumn` failure above.
+at an exec index `variables_at` never answers for, which is the first failure above.
 
 ### One `StepValues` event per record, first
 
@@ -1497,7 +1463,7 @@ recorder — rather than the writer — decides which step a value belongs to.
 ## Recorder Integration — Column-Aware Steps
 
 This section is the integration contract for recorders that want to emit
-column-aware traces. The wire-format pieces (tag 0x07 `DeltaColumn`,
+column-aware traces. The wire-format pieces (§"Column stops are steps",
 `paths.dat` Layout A, `meta.dat` bit 4) are documented above; this
 section pins down the *recorder-side* API surface and the per-language
 coverage matrix.
@@ -1509,8 +1475,7 @@ The canonical sequence — driven by the Rust safe wrapper in
 
 ```rust
 // Once, before start(): opt in to column-aware encoding. Sets
-// meta.dat bit 4 and switches the writer's step encoder to emit
-// DeltaColumn (tag 0x07) records.
+// meta.dat bit 4, so every step addresses a (line, column) pair.
 writer.enable_column_aware_steps();
 
 // Once per source path, before start(): register the path together
@@ -1523,27 +1488,20 @@ writer.register_path_with_line_lengths(path, &lengths);
 // Start recording at the entry point.
 writer.start(path, line);
 
-// Per step: emit a column-aware step. When `column` is Some(c),
-// the writer threads the column through register_step + a
-// follow-up register_delta_column so the step lands at (line, c).
-// When `column` is None, the writer falls back to a line-only
-// step and the reader surfaces column=None for that step.
+// Per stop: emit a column-aware step. When `column` is Some(c),
+// the writer emits one step at (line, c). When `column` is None,
+// the writer falls back to a line-only step and the reader
+// surfaces column=None for that step.
 for (path, line, column) in steps {
     writer.register_step_with_column(path, line, column);
 }
 ```
 
-**Why the split (`register_step` + `register_delta_column`).** Prior to
-the column-aware navigation campaign (C1), `NimTraceWriter::register_step_with_column`
-dropped the `column` argument on the floor — it emitted a line-only
-step. The C1 fix threads the column through as two separate writer
-calls: `register_step` (which emits `AbsoluteStep` or `DeltaStep`
-addressing `(line, column=1)`), followed by `register_delta_column`
-(which emits `DeltaColumn` with `column - 1` as the delta). The result
-on the wire is a `(step, column-delta)` pair that decodes to the exact
-`(line, column)` the recorder asked for. Recorders MUST call the safe
-wrapper rather than driving the two FFI symbols directly unless they
-own the bookkeeping for tracking the previous column themselves.
+**One call, one step.** `register_step_with_column` emits exactly one
+step record, at the position of `(line, column)`, encoded by §"Encoding
+Rules". A recorder that stops at several columns of one line calls it
+once per stop, and each call is a step. There is no call that moves the
+column without making a step.
 
 ### A column needs a file with a column axis
 
@@ -1567,22 +1525,11 @@ per-line table.** Readers already decline to decode a column for such a file and
 fall back to line-only, so a writer that accepts one is producing positions its
 own reader refuses to read.
 
-What happens to the rest of the call depends on what else it carries:
-
-* **A column arriving as part of a step** — `register_step_with_column`, or the
-  single combined event a writer folds it into — **keeps the step**. Emit it at
-  its line, line-only, and report the dropped column on the writer's diagnostic
-  channel. The line is a position the recorder actually observed; refusing the
-  whole step to punish the column throws that away, and a missing step is far
-  harder to notice than a missing column.
-* **A column arriving on its own** — a bare `DeltaColumn` cursor move — has no
-  step to keep, so the call is refused with an error naming the file.
-
-The two entry points are easy to fix by halves. A writer that guards only the
-bare cursor move has not closed anything: the combined step-plus-column call is
-the one the canonical recorder wrapper drives, so it is the one every recorder
-actually reaches, and a guard that misses it leaves the defect live on the only
-path in use. **Both entry points, or neither.**
+A column always arrives with a step, and the writer **keeps the step**: it
+emits it at its line, line-only, and reports the dropped column on the
+writer's diagnostic channel. The line is a position the recorder actually
+observed; refusing the whole step to punish the column throws that away,
+and a missing step is far harder to notice than a missing column.
 
 **A recorder SHOULD NOT offer the column at all** for a file it knows has no
 table — and it does know, being the party that supplied, or failed to supply,
@@ -1592,7 +1539,7 @@ that is also correct against a writer that has not been fixed yet.
 
 ### FFI Symbols (column-aware extensions)
 
-The column-aware extension adds four C FFI symbols to the writer ABI.
+The column-aware extension adds three C FFI symbols to the writer ABI.
 All are no-ops on column-unaware traces (they fail-closed without
 corrupting the trace if called on a writer that has not had
 `trace_writer_enable_column_aware_steps` invoked).
@@ -1614,35 +1561,21 @@ void trace_writer_register_path_with_line_lengths(
     const uint32_t* lengths,
     uint32_t line_count);
 
-// Emit a column-aware step in one FFI call. Equivalent to a step at
-// (path, line) followed by a register_delta_column for `column - 1`
-// when `has_column != 0`. When `has_column == 0`, behaves like the
-// legacy line-only ct_assignment.
+// Emit one step at (path, line, column) when `has_column != 0`.
+// When `has_column == 0`, behaves like the line-only ct_assignment.
 void ct_assignment_with_column(
     trace_writer_t handle,
     const char* path,
     uint32_t line,
     uint32_t column,
     int has_column);
-
-// Emit a DeltaColumn (tag 0x07) record after a Step. `column_delta`
-// is the signed delta from the previous step's column. The writer
-// MUST have been put into column-aware mode via
-// trace_writer_enable_column_aware_steps; calling this on a
-// column-unaware writer is a no-op (the writer records a one-shot
-// diagnostic).
-void trace_writer_register_delta_column(
-    trace_writer_t handle,
-    int32_t column_delta);
 ```
 
 The Rust safe wrapper (`NimTraceWriter` in the `codetracer-trace-writer`
 crate) re-exports these as `enable_column_aware_steps`,
-`register_path_with_line_lengths`, `register_step_with_column` (which
-internally chains `register_step` and `register_delta_column`), and
-`register_delta_column`. The Nim canonical writer
-(`codetracer-trace-format-nim`) exposes the same surface under the
-`writeColumnAware*` family.
+`register_path_with_line_lengths` and `register_step_with_column`. The
+Nim canonical writer (`codetracer-trace-format-nim`) exposes the same
+surface under the `writeColumnAware*` family.
 
 ### WASM DWARF Subtlety
 
@@ -1728,27 +1661,6 @@ the call tree even though its steps appear in `steps.dat`.
 Workaround: emit a final no-op step before tearing down the writer so
 the last `call_entry` lands within `stepCount`. Fix tracked in the
 writer crate's close-path.
-
-### Writer's pending-value-after-`DeltaColumn`: trailing variable lost
-
-**Closed.** The mechanism this described — a `DeltaColumn` record flushing the
-pending buffer between a `register_step` and a *trailing* `register_variable` —
-stopped existing when `register_delta_column` was folded into the pending line
-step. The step and its column became one combined event, so a trailing
-`register_variable` now lands in the same flush window as the step it annotates.
-
-What outlived it was a different defect in the same pipeline, which is why this
-entry stayed plausible for so long: values staged *in the gap*, where no step is
-open at all, were parked on a synthesized `DeltaColumn` nudge and became
-unreachable from every step in the trace. That is ruled out by §"Recorder
-Integration — Staging Values", which now says where a staged value goes instead
-of leaving each writer to invent a policy.
-
-The entry is kept rather than deleted because of how it came to be wrong. A
-regression test for exactly this shape had existed for months and had never run
-— it was never added to the test runner's file list. It named the right pipeline
-and the wrong defect, and nothing contradicted it, because nothing executed it.
-See `conformance-testing.md` §"A gate that cannot pass".
 
 ### Trailing values at close: the terminus used to add a step
 
