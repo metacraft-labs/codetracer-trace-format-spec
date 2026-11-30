@@ -1443,9 +1443,8 @@ The owner's ruling:
   or on export, and its output is for caching and deduplication. A repack copies every live member of
   a closed container into a new container (`ctfs-container.md` §6, "Dead space"). The canonical
   repack also fixes the order in which it places members and their blocks, so that its output is a
-  function of the container's content and not of the recording's timing. That placement order is not
-  specified yet. It is open item O-12 (§8.3), owned by `CKF-4N`, whose library already offers the
-  repack.
+  function of the container's content and not of the recording's timing. That placement order is
+  §5.8.9's; `CKF-4N`'s library offers the repack.
 
 *Why not reproducible while recording.* Doing it live was measured, and costs memory, not producer
 latency. W1s and W2s, which append in global-event-id order, wrote byte-identical containers at 12
