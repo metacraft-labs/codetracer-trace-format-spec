@@ -479,13 +479,15 @@ Tag in CBOR: map with `{"kind": "ValueRef", "ref_id": N}`
 
 ### Encoding Protocol
 
-During value encoding, the encoder maintains a mapping from object identity (memory address or language-level `id()`) to a monotonically increasing reference ID:
+During value encoding, the encoder maintains a mapping from object identity (memory address or language-level `id()`) to a monotonically increasing reference ID. Only compound values take an ID: a leaf is always encoded inline and never enters the mapping. IDs start at 1; `ref_id` 0 means "no ID", so a compound encoded with 0 can never be referred to. An ID is scoped to one encoded value (one CBOR payload); a `ValueRef` names an ID defined earlier in the same payload, and a decoder refuses one that names no such ID.
 
 ```
 seen: HashMap<ObjectId, u32>
-next_ref_id: u32 = 0
+next_ref_id: u32 = 1
 
 function encode(obj):
+    if obj is a leaf:
+        return encode_leaf(obj)
     if obj.id in seen:
         return ValueRef { ref_id: seen[obj.id] }
     
@@ -522,9 +524,9 @@ In the CBOR payload of value events, each `ValueRecord` that might be part of a 
 ```json
 {
   "kind": "Struct",
-  "ref_id": 0,
+  "ref_id": 1,
   "field_values": [
-    {"kind": "ValueRef", "ref_id": 0}
+    {"kind": "ValueRef", "ref_id": 1}
   ],
   "type_id": 5
 }
@@ -622,16 +624,18 @@ unreadable on the strength of how its producer chose to pack it.
 ```python
 def encode_value(writer, obj, seen):
     obj_id = id(obj)
+    if isinstance(obj, int):
+        # A leaf: encoded inline, never given a ref_id.
+        trace_value_write_int(writer, obj, ensure_type_id(writer, "Int"))
+        return
     if obj_id in seen:
         trace_value_write_ref(writer, seen[obj_id])
         return
     
-    ref_id = len(seen)
+    ref_id = len(seen) + 1   # ids start at 1; 0 means "no ref_id"
     seen[obj_id] = ref_id
     
-    if isinstance(obj, int):
-        trace_value_write_int(writer, obj, ensure_type_id(writer, "Int"))
-    elif isinstance(obj, list):
+    if isinstance(obj, list):
         type_id = ensure_type_id(writer, "List")
         trace_value_begin_sequence(writer, type_id, len(obj), False, ref_id)
         for elem in obj:
@@ -663,7 +667,7 @@ When `begin_struct` is called:
 1. Write CBOR map header (field_count + 2 for "kind" and "type_id" and optionally "ref_id")
 2. Write "kind" key + variant name
 3. Write "type_id" key + value
-4. If ref_id != 0: write "ref_id" key + value
+4. If ref_id != 0 (0 means the value takes no ID): write "ref_id" key + value
 5. Push frame onto stack
 
 When leaf value writers are called within a compound:
