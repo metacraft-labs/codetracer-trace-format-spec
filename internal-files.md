@@ -832,7 +832,7 @@ A single binary metadata file.
 ```
 Header (12 bytes):
   magic: "CTMD" (4 bytes: 0x43, 0x54, 0x4D, 0x44)
-  version: u16 LE (7; see "Version History")
+  version: u16 LE (8; see "Version History")
   flags: u16 LE
     The flag word holds two DIFFERENT classes of bit (see "Two classes of
     flag bit" below). Section-presence bits gate the parse of a
@@ -1104,7 +1104,7 @@ missing or malformed value. Rationale and migration roadmap:
   and reads like an unrelated failure. `ctfs-container.md` §2, "The container
   version is one gate of several", is the general statement.
 
-- **v7** (current, 2026-10-12) -- the `EventLogKind` table grows from
+- **v7** (2026-10-12) -- the `EventLogKind` table grows from
   fourteen kinds to twenty-four: `WriteStderr`, `Exec`, `ReadEnv`,
   `WriteEnv`, `Stat`, `CreateDir`, `RemoveDir`, `RemoveFile`, `Rename` and
   `ChangeDir` (values 14-23; `trace-events.md` § "EventLogKind (u8
@@ -1115,6 +1115,14 @@ missing or malformed value. Rationale and migration roadmap:
   rather than opening it and failing on the first event record with a new
   kind. Readers refuse every other version, naming it, v6 included;
   fixtures are regenerated.
+- **v8** (current, 2026-12-01) -- a stop at another column of a line is an
+  ordinary step (`AbsoluteStep` or `DeltaStep`), counted by every step count,
+  and execution-stream tag 7 is not allocated (`trace-events.md` § "Column
+  stops are steps"). The header and body are v7's, byte for byte, apart from
+  the version. The version moves so that a v8 reader refuses a v7 trace at
+  open, by the version, rather than opening it, showing its steps and failing
+  at its first tag-7 record. Readers refuse every other version, naming it,
+  v7 included; fixtures are regenerated.
 
 ### Extended Fields (flags bitmask)
 
