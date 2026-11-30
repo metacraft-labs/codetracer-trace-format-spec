@@ -2188,7 +2188,9 @@ is `[payload_offset: u64 LE][payload_len: u64 LE]`, an offset from the start of 
 key, keys distinct. The fan-out is `order = (4096 - 8) / (8 + descriptor size)` keys per node -- 170
 for Type B. The leaves take the entries in runs of `order`, the last run holding the remainder, and
 are allocated pages 1, 2, … in that order. Each level above groups the nodes below it in runs of
-`order + 1`, allocating their pages after every page of the level below; an internal node's keys
+`order + 1`, except that when the last run would hold a single node the last two runs hold `order`
+and 2, so every internal node has at least one key; the level allocates its pages after every page
+of the level below. An internal node's keys
 are the smallest keys under its 2nd, 3rd, … children. The level with one node is the root, published
 in slot 0 with `commit_id[0] = 1`; slot 1 stays zero. `next_free_page` and `page_count` are the page
 count; `free_list_head` is 0. With no entries the image is the header page alone, with no root.
