@@ -2294,6 +2294,13 @@ HTTP range requests: block `b` = bytes `[b * BlockSize, (b+1) * BlockSize)`.
 
 A `.ctp` file is a standard CTFS container holding only fetched blocks. Contains `presence.idx` (sorted array of remote block numbers) and `permanent.idx` (blocks not eligible for eviction). Blocks are fetched on demand and cached to disk, with an LRU RAM layer on top (default 256MB). Remote block numbers are stable, because no block ever moves (§1). Which cached blocks stay valid when the remote container is still being written, or is appended to after it closed, is §6, "What is mutated in place, and what a cache may keep".
 
+A `.ctp` caches one remote container and is bound to it. It records the remote's `recording_id`
+(`internal-files.md`) and the validator the source gives for the container's bytes: an HTTP `ETag`,
+or a content hash where the source has no `ETag`. On open, and at every revalidation, the cache
+compares both with the source. On a mismatch it discards every cached block and starts again empty,
+and never serves blocks of two containers as one. The source location is stored without
+credentials: no user information and no signed query string.
+
 ### Smart Query Protocol (Optional)
 
 Storage nodes resolve queries server-side (B-tree walks, chunk decompression) in one round-trip. Collapses 3-5 block reads into one request/response.
