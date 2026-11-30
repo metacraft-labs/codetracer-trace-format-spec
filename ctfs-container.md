@@ -54,7 +54,7 @@ Block 0 begins with the container header. Through version 5 it is 16 bytes. Vers
 |--------|------|-------|-------------|
 | 0--4 | 5 | Magic | `C0 DE 72 AC E2` ("CODE TRACE") |
 | 5 | 1 | Version | `5`, or `6` for a container carrying the fields below |
-| 6 | 1 | Encryption | `0` = none, `1` = AES-256-GCM |
+| 6 | 1 | Encryption | `0` = none, `1` = AES-256-GCM. Closed set: a reader refuses any other value, and refuses `1`, by name, unless it implements that scheme's envelope |
 | 7 | 1 | MaxShards | Maximum shard count (`0` = no sharding) |
 | 8--11 | 4 | BlockSize | Block size in bytes (u32 LE, default 4096): 1024, 2048 or 4096 |
 | 12--15 | 4 | MaxRootEntries | Maximum file entries (u32 LE, `0` = auto-fill block 0). Fixed when the container is created and never changed (§1) |
