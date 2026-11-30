@@ -1293,7 +1293,7 @@ steps.dat:  [compressed_chunk_0][compressed_chunk_1][compressed_chunk_2]...
 steps.idx:  [chunk_size: u32][offset_0: u64][offset_1: u64]...
 ```
 
-The companion index `steps.idx` starts with the records-per-chunk count (u32 LE), followed by one u64 byte offset per chunk. To seek to a specific record, compute `chunk = record_id / chunk_size`, read the byte offset from the index, and decompress only that chunk. See [seekable-zstd.md](seekable-zstd.md) for the full companion index format.
+The companion index `steps.idx` starts with the records-per-chunk count (u32 LE), followed by one u64 byte offset per chunk. To seek to a specific record, compute `chunk = record_id / chunk_size`, read the byte offset from the index, and decompress only that chunk. The full companion index format is [ctfs-container.md](ctfs-container.md) §7.
 
 Default Zstd compression level: 3.
 

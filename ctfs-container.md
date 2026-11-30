@@ -1762,14 +1762,15 @@ All chunks except the last contain exactly `chunk_size` records.
 
 - Record N is in chunk `N / chunk_size`
 - Chunk C starts at `foo.idx[C]` (one u64 read, after the u32 header)
-- Chunk C ends at `foo.idx[C+1]` (or `foo.dat` file size for last chunk)
+- Chunk C ends at `foo.idx[C+1]`; the last chunk ends at `foo.dat`'s `Size` once the stream is
+  closed, and at the end of its own frame while the stream may grow (below)
 - Compressed size of chunk C = `foo.idx[C+1] - foo.idx[C]`
 
 ### Seeking (O(1))
 
 1. Compute `chunk = N / chunk_size`
 2. Read `foo.idx[4 + chunk * 8]` -- byte offset
-3. Read `foo.idx[4 + (chunk + 1) * 8]` -- next offset (or use `foo.dat` size)
+3. Read `foo.idx[4 + (chunk + 1) * 8]` -- next offset (for the last chunk, its end as above)
 4. Read and decompress `foo.dat[offset..next_offset]`
 5. Read record `N % chunk_size` within decompressed data
 
@@ -1785,9 +1786,7 @@ Two u64 reads + one compressed chunk read. Index typically fits in 1-2 blocks.
    d. Append the chunk's u64 byte offset to `foo.idx` and publish its file entry
 
 The data comes first: an index entry is what tells a reader a chunk exists, so it is published only
-once the chunk it names is (§6, "Durability"). An earlier revision listed the index append before
-the data write, which would let a following reader see an offset for bytes not yet written; no
-writer did that.
+once the chunk it names is (§6, "Durability").
 
 The index is always up to date during active recording.
 
