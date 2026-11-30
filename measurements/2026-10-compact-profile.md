@@ -68,7 +68,8 @@ representations from the same bytes:
 | its members concatenated, every hole removed (as stored) | 38,045 | 18,169 | 17,309 | 16,632 |
 | its members concatenated and RAW (per-member Zstd undone) | 353,605 | **48,793** | **18,557** | **9,228** |
 
-Removing every hole is worth 971 bytes of gzip -9, 5.1% -- the same order as the 1,307 bytes / 6.9%
+Removing every hole, together with the root block, the header and the directory, is worth 971
+bytes of gzip -9, 5.1% -- the same order as the 1,307 bytes / 6.9%
 measured on the Aztec container, so that half reproduces.
 
 ### FINDING: making the members raw is NOT worth 15.4% here. Under gzip it costs 2.7x
@@ -116,7 +117,9 @@ One caveat on the raw row's fairness, stated because it is small but real: the r
 retains each chunked table's `.idx` member (3,168 bytes across the four tables), whose offsets
 describe the compressed layout and mean nothing once the frames are inflated. A writer that emitted
 genuinely raw members would not write them in that form. It is 0.9% of the raw row's input and
-cannot account for the direction of the result.
+cannot account for the direction of the gzip or the xz result. The zstd -19 result turns on 1,248
+bytes, and the raw row was not measured without the `.idx` members, so this sample does not settle
+that one sign.
 
 ## Reproducing
 
@@ -273,9 +276,10 @@ pre-compressed is strictly worse than a full container on every axis except load
 `ctfs-container.md` §1e says so normatively; this is the measurement behind it.
 
 Note also that `gzip -9` is 14x worse than `brotli -q 11` on the compact row (2,763 against 192)
-while being only 1.26x worse on the full row. A 1 MB payload of a 17-byte repeating record is
-exactly what a 32 KiB window handles badly, and it is the same mechanism as container A's reversal
-seen on a corpus where raw still wins overall.
+while being only 1.26x worse on the full row. The 32 KiB window does reach a 17-byte period;
+what caps gzip is deflate's 258-byte maximum match, so 1 MB costs at least about 4,064 matches. A
+pure 17-byte repeat of 1,048,570 bytes gzips (-9) to 2,615 bytes. This is a different mechanism
+from container A's reversal.
 
 ## E: the threshold's unit, measured
 
