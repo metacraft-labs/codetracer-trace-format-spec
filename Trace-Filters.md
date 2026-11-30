@@ -143,9 +143,15 @@ reason = "Explicitly allow user_id for audit trails"
 | `attr`   | 2    | Attribute on a captured value (future-friendly for nested fields)                  |
 
 Tier 1 selectors are valid in `[[scope.rules]]` entries. Tier 2 selectors
-are valid in `[[scope.rules.value_patterns]]` entries. A recorder
-encountering a tier-2 selector while it has not implemented tier 2 SHOULD
-emit a warning and skip the rule rather than fail.
+are valid in `[[scope.rules.value_patterns]]` entries. A recorder that has
+not implemented Tier 2 treats a tier-2 rule by what it records:
+
+- A recorder that captures no variable values emits a warning and skips the
+  rule: it records nothing the rule could redact or drop, so the same filter
+  file stays portable across recorders.
+- A recorder that captures variable values MUST refuse to start, naming the
+  rule, when the active chain holds a tier-2 rule it cannot apply. Skipping
+  it would record in clear a value the filter asked to redact or drop.
 
 #### Match types
 
@@ -343,9 +349,9 @@ appear later in the composition order and so take precedence.
 - Unknown selector kinds, match types, or actions SHOULD fail startup
   (preserving forward compatibility via spec versioning is the answer to
   "I want to use a future selector kind").
-- A Tier-2 selector in a recorder that hasn't implemented Tier 2 SHOULD
-  emit a warning and skip the rule, NOT fail (so the same filter file is
-  cross-recorder portable).
+- A Tier-2 selector in a recorder that hasn't implemented Tier 2 is
+  skipped or refused as §4 "Selector kinds" says: skipped with a warning by
+  a recorder that captures no values, refused at startup by one that does.
 - Circular includes — N/A; the schema has no include mechanism, only
   composition via the CLI/env chain.
 
