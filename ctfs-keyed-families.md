@@ -941,6 +941,11 @@ Record numbers in the output are therefore functions of content too, which is wh
 records other records reference by number cannot be reordered this way. None of the families above
 has one: snapshot rows name pages by digest, not by page-store record.
 
+The output is not a container anyone reads until the repack ends. The repack writes it under a
+temporary name in the destination's directory and renames it to the destination after the last
+seal and its flush, so no reader meets the image of an earlier seal, in which a member written in
+step 2 may refer into a family step 3 has not yet rebuilt.
+
 The output holds no dead block: a repack is the one reclamation the format has
 (`ctfs-container.md` §6, "Dead space").
 
