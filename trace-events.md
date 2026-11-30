@@ -83,9 +83,8 @@ One record per step, containing all variable values visible at that step. This i
 | 9 | Assignment | to: varint, pass_by: u8, from_len: varint, from: CBOR (the `RValue`) |
 
 A *signed varint* is zigzag then LEB128 (a `Place` is an `i64`). Every value is its CBOR prefixed
-by its byte length; "streaming" describes how a writer produces the CBOR, not the framing. (This
-table showed unsigned places and unframed values until 2026-10; both writers have always written
-the layout above.)
+by its byte length; "streaming" describes how a writer produces the CBOR, not the framing. This
+table is the value stream's only byte grammar.
 
 **Every tag in the table is part of the format.** Tags 1-8 carry the place model (bindings, cells,
 compound values and their updates) and tag 9 the assignment model; recorders reach them through
@@ -358,18 +357,21 @@ Requirements:
 
 ### Value Stream Events (`values.dat`)
 
-| Tag | Variant | Fields | Description |
-|-----|---------|--------|-------------|
-| 0 | `StepValues` | `count: varint`, then count × (`name_id: varint`, `value: streaming CBOR`) | All variable values visible at this step |
-| 1 | `BindVariable` | `variable_id: varint`, `place: varint` | Bind a variable to a memory place |
-| 2 | `DropVariable` | `variable_id: varint` | Drop a single variable |
-| 3 | `DropVariables` | `count: varint`, `ids: [varint]` | Drop multiple variables (end of scope) |
-| 4 | `CellValue` | `place: varint`, `value: streaming CBOR` | Cell value at a place |
-| 5 | `CompoundValue` | `place: varint`, `value: streaming CBOR` | Compound value at a place |
-| 6 | `AssignCell` | `place: varint`, `new_value: streaming CBOR` | Assign to cell |
-| 7 | `AssignCompoundItem` | `place: varint`, `index: varint`, `item_place: varint` | Assign to compound item |
-| 8 | `VariableCell` | `variable_id: varint`, `place: varint` | Associate variable with cell |
-| 9 | `Assignment` | `to: varint`, `pass_by: u8`, `from: varint` | Variable assignment or parameter passing |
+Each tag's byte layout is the table of §"2. Value Stream (`values.dat`)"; this table names what
+each tag means.
+
+| Tag | Variant | Description |
+|-----|---------|-------------|
+| 0 | `StepValues` | All variable values visible at this step |
+| 1 | `BindVariable` | Bind a variable to a memory place |
+| 2 | `DropVariable` | Drop a single variable |
+| 3 | `DropVariables` | Drop multiple variables (end of scope) |
+| 4 | `CellValue` | Cell value at a place |
+| 5 | `CompoundValue` | Compound value at a place |
+| 6 | `AssignCell` | Assign to cell |
+| 7 | `AssignCompoundItem` | Assign to compound item |
+| 8 | `VariableCell` | Associate variable with cell |
+| 9 | `Assignment` | Variable assignment or parameter passing |
 
 ### Call Stream Records (`calls.dat`)
 
