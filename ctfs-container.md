@@ -1046,7 +1046,7 @@ The page is a header and a set of mirror slots, all fields little-endian and 8-b
 | Part | Holds |
 |---|---|
 | header | magic `CTLP`, version, the container identity, the page's capacity, `state` (`creating`, `live`, `closed`, `abandoned`), and `seal_epoch`, incremented after every seal's file writes complete |
-| writers | one slot per writer process: process id, process start time (to tell a reused pid apart), a heartbeat, the `seal_epoch` of its last completed seal, and the slot's liveness rule: a hosted writer's heartbeat is updated at least once per second while it writes; an in-guest writer's only at its seals ("How a writer's liveness is judged") |
+| writers | one slot per writer process: process id, process start time (to tell a reused pid apart), a heartbeat (progress, never liveness), the `seal_epoch` of its last completed seal, and the slot's liveness kind: a hosted writer's heartbeat is updated at least once per second while it writes; an in-guest writer's only at its seals ("How a writer's liveness is judged") |
 | allocation | `NextFreeBlock`; one counter per dense key family whose keys are assigned live (§7a); a bump counter for mirror slots |
 | root mirror | one slot per root entry: `seq`, `Size`, `MapBlock`, `Name` |
 | record mirror | slots for in-place-updated records of keyed members: a table of mirror extents `(member entry index, first record number, record count, first slot)`, and the slots themselves, each `seq` followed by the record's in-place words |
@@ -1252,13 +1252,16 @@ torn-read rule:
   file, every odd `seq` settled), sets `state = closed`, and removes the name (`shm_unlink`; on
   Windows the section disappears when its last handle closes). Readers still mapping the old page see
   `closed`.
-- **A writer that dies.** A writer is dead when its comparable pid and start time no longer name
-  the recorded process, or, when its slot uses either heartbeat kind and the reader can compare
-  its clock, its heartbeat is older than 10 seconds
-  ("How a writer's liveness is judged", below). Its members stop growing; the file holds
+- **A writer that dies.** A writer is dead only when its process is gone ("How a writer's liveness
+  is judged", below); a stale heartbeat never makes it dead. Its members stop growing; the file holds
   them through that writer's last seal, by the durability rule, with nothing else needed. Under W2 a
   surviving writer or the coordinator marks the slot dead, settles the dead writer's odd `seq` words
   in the page to the last value whose payload the crash rule accepts (below), and carries on.
+  **A writer fences itself:** at the start of each seal, before its first store, a writer reads its
+  own slot's state, and when it finds `3` (dead) it publishes nothing more and fails, naming the
+  slot. A writer that was marked dead -- by an observer that predates this rule, or by mistake --
+  therefore never writes over the words another process settled. The check is one load per seal and
+  needs no system call, so an in-guest writer makes it too.
 - **Every writer dies.** The file is valid through each writer's last seal. On Windows the page
   disappears with the last handle. On Linux and macOS the object outlives the processes; the next
   process to open the container (a reader or a tool) finds every writer dead, sets
@@ -1308,19 +1311,27 @@ A reader, attaching co-writer, reaper and creator replacing an abandoned page ap
 liveness rule. On Linux they compare the recorded start time with `/proc/<pid>/stat` **only when
 the slot states their own nonzero pid namespace and their own time namespace**. A different or
 unknown namespace does not prove the writer dead: the pid may name a different process, or the
-start time would be read on a different clock. A hosted writer is then judged by its heartbeat
-alone, on the machine clock defined above; an in-guest writer is kept alive. In particular, an
-observer in another time namespace MUST NOT abandon, unlink, replace or settle a live writer's
-page because its start time differs. This rule also applies when the observer, rather than the
+start time would be read on a different clock. The writer is then kept alive, whatever its
+liveness kind and however old its heartbeat. In particular, an observer in another time namespace
+MUST NOT abandon, unlink, replace or settle a live writer's page because its start time differs. This rule also applies when the observer, rather than the
 writer, moved into the time namespace. The sweeper's stricter proof requirements remain unchanged
 ("A page no process opens").
 
 - **Hosted** (the default, liveness `2`, machine-clock heartbeat). A writer that owns its process:
   the recorder's own process, a compiler, a test. A heartbeat thread of its own stores the monotonic clock into its
   slot at least once per second (every 200 ms in `codetracer-trace-format-nim`). The writer is dead
-  when a comparable pid and start time no longer name it, or when its heartbeat is older than 10
-  seconds on a clock the reader can place. The heartbeat is what catches a writer whose pid a reader
-  cannot judge, such as a writer in another pid namespace that shares the reader's shared memory.
+  only when its process is gone: a comparable pid and start time no longer name it, or the operating
+  system handle the observer holds on it (a `pidfd` on Linux, a kqueue `EVFILT_PROC` filter on
+  macOS, a process handle on Windows) reports its exit. A stale heartbeat alone never makes a writer
+  dead: a heartbeat older than 10 seconds on a clock the observer can place marks the writer as
+  making no progress (stopped in a debugger, by `SIGSTOP`, or hung), which a tool MAY report and
+  MUST NOT act on as a death. A writer whose process the observer cannot judge, such as a writer in
+  another pid namespace that shares the observer's shared memory, is not taken over.
+
+  ☐ How an observer that cannot judge a writer's process learns of its exit is not designed yet
+  ([record](issues/2026-12-01-a-hosted-writer-is-judged-dead-by-heartbeat-age-while-its-process-lives.md)).
+  Until it is, such a writer's page is kept, as the sweeper keeps it, and its recording ends
+  abandoned only when an observer that can judge it finds it gone.
 - **In-guest** (liveness `1`, `process`). A writer that runs inside a process another tool records,
   where every thread and every system call is part of the recording. The macOS recorder's injected
   and cooperative writers are such writers: there the trace writer runs in the recorded process,
@@ -1337,8 +1348,8 @@ writer, moved into the time namespace. The sweeper's stricter proof requirements
      `QueryPerformanceCounter`), and only inside the seals it already makes. It stores its heartbeat at
      each seal, as step 4's last store, and nowhere else. At close it unmaps the page and removes its
      name, as any writer does;
-  4. is judged **by its pid and start time alone**. A reader does not apply the 10-second rule to a
-     slot whose liveness is `process`, because a recorded program may make no seal for minutes (it is
+  4. is judged **by its pid and start time alone**, like every writer. Its heartbeat does not
+     report progress between seals, because a recorded program may make no seal for minutes (it is
      waiting, or stopped in a debugger) and is alive all that time. A dead in-guest writer is found
      dead as soon as its comparable pid and start time no longer name it; the page is then reaped
      as under "Every writer dies". Across time namespaces its liveness remains unknown, so its page
@@ -1346,8 +1357,7 @@ writer, moved into the time namespace. The sweeper's stricter proof requirements
 
   An in-guest writer gives attached readers everything a hosted one gives them, including the
   correctness that a consumer needs before close ("Reading"). It gives up only the heartbeat's
-  detection of a writer whose pid the reader cannot judge, which does not arise where the page is
-  shared within one pid namespace. That is always the case on macOS, where it is needed.
+  report of progress between seals.
 - **File-only** (no page). A writer that cannot afford even the page's creation in its process, or
   that writes in memory and has no file identity. It creates no page and no thread. Every reader is
   then a reader that cannot attach: it follows the file at seal granularity under the torn-read rule,
@@ -1358,18 +1368,19 @@ writer, moved into the time namespace. The sweeper's stricter proof requirements
 
 *Compatibility.* The liveness word occupies bytes that version 1 of the layout reserved as zero;
 the version stays `1`. Liveness `0` is a **legacy heartbeat on the writer's namespace-local monotonic
-clock**. On Linux, a reader MAY judge its age only when both processes have known namespaces and
-the writer states the reader's own time namespace, converting it to the machine clock by subtracting
-the reader's offset (or comparing on the local clock). Otherwise it retains that writer unless its
-comparable process identity proves death. On macOS and Windows the namespace-local and machine
-clocks coincide, so legacy heartbeats remain directly comparable.
+clock**. On Linux, a reader MAY report its age as progress only when both processes have known
+namespaces and the writer states the reader's own time namespace, converting it to the machine clock
+by subtracting the reader's offset (or comparing on the local clock). No heartbeat kind decides
+whether a writer is dead. On macOS and Windows the namespace-local and machine clocks coincide, so
+legacy heartbeats remain directly comparable.
 Liveness `1` remains process-only; liveness `2` explicitly identifies a machine-clock heartbeat.
 An unknown liveness value is retained rather than assigned a clock or timeout rule.
 
-A reader predating the liveness word applies a heartbeat timeout even to a quiet in-guest slot;
-one predating machine-clock heartbeats may compare them on a namespace-local clock. Such readers
-must be upgraded before sharing pages across time namespaces. In the initial time namespace the
-old and machine clocks coincide. Reader refusal or loss of a page still falls back to the file,
+A reader that applies a heartbeat timeout takes over a writer that is only paused, and one
+predating machine-clock heartbeats may compare them on a namespace-local clock. Such readers must
+be upgraded; until they are, a writer's self-fence ("A writer that dies") keeps a writer they
+marked dead from writing over what they settled. In the initial time namespace the old and machine
+clocks coincide. Reader refusal or loss of a page still falls back to the file,
 which is safe but provisional. A reader MUST honour the liveness word.
 
 *Compatibility of the namespace words.* They too occupy bytes that version 1 reserved as zero, and a
