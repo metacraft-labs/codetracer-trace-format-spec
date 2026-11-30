@@ -65,7 +65,11 @@ is only the recorder's own small fixtures. No MCR recording is included: those c
   - *Natively:* C zstd 1.5.7 through `zstd` 0.13 (what the native readers use) and ruzstd 0.8.3.
   - *In WASM:* the same Rust kernel built for `wasm32-wasip1` (rustc 1.89) and run under Node
     25.9's WASI, inflating with ruzstd, which is what `codetracer_trace_reader` uses on wasm32.
-  - *Noise:* differences below about 3% are within run-to-run noise.
+  - *Noise:* differences below about 3% are within run-to-run noise. The 81-byte Erlang map
+    (`beam-erlang/stress_calls_killed_at_timeout/erl.ct`) is outside that bound: its native `packed`
+    load and cold-lookup times differ by up to 1.9x between §"Largest maps, native" and
+    §"Every candidate on the largest maps (native)", which come from two tools' runs, and neither
+    figure is used by any decision.
 
 ## Readers and the step-encoding anchors
 
@@ -300,7 +304,7 @@ Largest maps, wasm (µs):
 | ruby/recursion.ct | 52,510 | v1 | - | 421,494 | 30.5 | 64.6 | 13.3 |
 | ruby/recursion.ct | 52,510 | packed | Ruzstd | 3,223 | 361.6 | 371.7 | 315.4 |
 
-#### `packed` chunk target
+#### `packed-rle` chunk target
 
 ```
 35 step maps with >= 1000 steps, 714681 steps
