@@ -1334,8 +1334,10 @@ intervals provably arrive in tick order.
   which 91.7% to 100% passed content validation (REPORT §12, §12.2).
 - *The page's cost:* p99 0.1 µs per update and max 160 µs (one preemption; the no-op reaches the same).
   Attached lag p99 is 0.4 µs, against the file-only follower's 93 to 117 µs.
-- *A dead writer* is detected by pid at p99 29 ms on Windows and 0.94 ms on Linux. A hung writer is
-  detected by its heartbeat after 10 s, the rule's own bound (REPORT §12).
+- *A dead writer* is detected by pid at p99 29 ms on Windows and 0.94 ms on Linux. A hung writer's
+  heartbeat goes stale after 10 s, the bound the benchmark measured (REPORT §12); a stale heartbeat
+  reports no progress and does not make a writer dead (`ctfs-container.md` §6, "How a writer's
+  liveness is judged").
 - *Adopted:* REPORT §12.2's recommendation, written into `ctfs-container.md` §6, "Reading". (The root
   report's DR-12 recommendation cites "§12.3"; the section is §12.2, and a one-line correction to
   `tracing-formats-benchmarks` accompanies this decision.)
