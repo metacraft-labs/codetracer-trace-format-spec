@@ -51,9 +51,11 @@ encoder is asserted against it. The full-profile prediction is an independent st
 version 5 -- one root block, then per member nothing if it is empty, one data block if it fits one
 block (the direct-block tag), and otherwise `ceil(size/blockSize)` data blocks plus the mapping
 blocks needed to address them -- and it reproduces both measured containers to the byte (delta 0).
-That is worth stating because the model is what makes the 65.2% attributable: the saving is one data
-block per member plus block 0, NOT mapping blocks, of which container A has only two (8,192 bytes)
-because fifteen of its seventeen members are direct at version 5.
+That is worth stating because the model is what makes the 65.2% attributable. Container A's FULL
+form is 27 blocks: block 0, two mapping blocks (fifteen of its seventeen members are direct at
+version 5) and 24 data blocks holding 38,045 payload bytes. Its 72,111-byte saving is the data
+blocks' unused space (60,259 bytes), block 0 (4,096) and the two mapping blocks (8,192), less the
+compact directory (436).
 
 ## One-shot compression: the three representations
 
