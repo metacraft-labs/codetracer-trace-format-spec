@@ -525,7 +525,10 @@ seek granularity for the same recording.
 
 Every chunk is exactly one Zstandard frame, compressed at level 3 in one shot, so that the frame
 declares its content size (`Frame_Content_Size` present); it carries no checksum and uses no
-dictionary. Readers size the decompression buffer from the declared content size. Every chunk but
+dictionary. Readers size the decompression buffer from the declared content size, after checking
+it against a limit the reader states: a container is untrusted input, and a frame that declares
+more is refused by name as a resource error, never decompressed into memory the declaration chose.
+Every chunk but
 the last holds exactly `chunk_size` records. The smaller value and call chunks keep a point lookup
 -- the dominant read -- to decompressing at most 256 records.
 
@@ -594,7 +597,9 @@ give. A reader MUST refuse, by name, a step map whose decoded
 counts disagree with the header, a chunk whose first record's key is not its table key, keys that
 do not ascend strictly, a `count`, `gap` or `repeat` of `0`, runs whose repeats overshoot `count`,
 or a frame that does not decode to its declared size: each is a map that would answer some
-breakpoint with the wrong steps.
+breakpoint with the wrong steps. A step id names a record of `steps.dat`, so it also refuses a
+`step_count`, or an id, beyond the records `steps.idx` says `steps.dat` holds; that bound comes from
+another member, so a run's `repeat` cannot make the map expand past the recording.
 
 **Why this layout (measured; `measurements/2026-10-format-efficiency.md` §"`step-map.ns`").**
 Version 1 stored every step id as an uncompressed `i64` behind a 32-byte entry per line: 8.1 bytes
