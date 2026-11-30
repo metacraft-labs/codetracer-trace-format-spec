@@ -113,7 +113,7 @@ value_default = "redact"
 reason = "Payments code is sensitive; trace structure but redact values"
 
 [[scope.rules.value_patterns]]
-selector = "local:regex:(?i)(password|token|api_key|secret)"
+selector = "local:regex:(?i).*(password|token|api_key|secret).*"
 action = "redact"
 reason = "Redact common secret names"
 
@@ -139,7 +139,7 @@ reason = "Explicitly allow user_id for audit trails"
 | `local`  | 2    | Local variable inside a recorded frame                                             |
 | `global` | 2    | Module-global referenced by a recorded frame                                       |
 | `arg`    | 2    | Function argument by name                                                          |
-| `ret`    | 2    | Return value emitted by a scope (only meaningful with `obj` scope)                 |
+| `ret`    | 2    | Return value emitted by a scope (only meaningful with `obj` scope); its pattern is matched against the returning function's name, as the `obj` selector names it |
 | `attr`   | 2    | Attribute on a captured value (future-friendly for nested fields)                  |
 
 Tier 1 selectors are valid in `[[scope.rules]]` entries. Tier 2 selectors
@@ -333,9 +333,15 @@ Each recorder SHOULD ship a built-in default filter that loads first in
 the composition chain. The default SHOULD:
 
 - Skip the host language's stdlib (or a curated noisy subset of it).
-- For Tier-2 recorders, redact a built-in regex list of common secret
-  variable names: `(?i)(password|passwd|token|api[_-]?key|secret|auth)`
-  across `local`, `global`, `arg`, `ret`, `attr` value selectors.
+- For Tier-2 recorders, redact every value whose name contains a common
+  secret word, with `(?i).*(password|passwd|token|api[_-]?key|secret|auth).*`
+  across `local`, `global`, `arg`, `ret` and `attr` value selectors (a
+  `ret` rule matches the returning function's name). A `regex`
+  pattern is a full match, so the `.*` on each side is what catches
+  `access_token`, `db_password` and `client_secret`. Word boundaries are
+  not checked, so `author` is redacted too: the default errs towards
+  redaction. A name-based rule cannot see a secret held under a neutral
+  name; a recorder's users add rules for those.
 - Be loadable via the same composition mechanism (treated as the
   ordered-first entry).
 
