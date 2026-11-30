@@ -1216,9 +1216,11 @@ torn-read rule:
   POSIX and Windows promise nothing about a concurrent `pread` against a `pwrite`, and network file
   systems and HTTP range servers promise less (`tracing-formats-benchmarks` `agents` `4855de2`,
   `results/ctfs_keyed/REPORT.md` §12 and §12.2). After close the file is static, and a re-read is
-  exact. The follower learns that the container is closed in one of two ways. A server that attaches
-  on the writer's machine says so, or the tool that made the recording reports its end. Otherwise it
-  goes by quiescence: the file's length and root region unchanged over an interval the reader states.
+  exact. The follower learns that the container is closed only from a report: a server that attaches
+  on the writer's machine says so, or the tool that made the recording reports its end. A file whose
+  length and root region have not changed shows only an idle writer, which may make no seal for
+  minutes ("How a writer's liveness is judged"). A follower without a report keeps following, and may
+  poll less often while the file stays unchanged.
 - **What a file-only follower is guaranteed (normative, decided 2026-10-26, DR-12).** Every value it
   accepts before close was, at some instant, the bytes at that offset in the file. It also passes §4's
   pointer checks and the member's content validation. Nothing more is guaranteed: the value may be a
