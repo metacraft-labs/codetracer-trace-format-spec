@@ -271,6 +271,15 @@ Per-language slot examples (non-exhaustive):
 Where no native slot exists, the recorder SHOULD allocate one as part of
 its initialization rather than fall back to per-event hashing.
 
+A cached decision and its `PathId` belong to the recording session that
+produced them: its filter chain and its writer. A slot that can outlive
+the session (a code object kept by the interpreter, a compiler process
+that serves several recordings) MUST carry the session's generation, and
+a recorder treats a slot whose generation is not the current session's
+as empty: it classifies the scope again and registers its path with the
+current writer. Two sessions that run at once in one runtime have
+distinct generations and never read each other's slots.
+
 ### What MUST NOT happen
 
 - Per-event hashing of paths or scope identifiers.
