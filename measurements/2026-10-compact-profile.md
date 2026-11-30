@@ -174,10 +174,10 @@ open("concat_raw.bin", "wb").write(bytes(raw))
 ```
 
 ```bash
+set -euo pipefail   # a codec that fails stops the table instead of printing 0
 for f in tmp_compact_container_layout/full.ct concat_stored.bin concat_raw.bin; do
-  printf '%-22s %-9s %-9s %-9s %s\n' "$f" "$(stat -c%s "$f")" \
-    "$(gzip -9 -c "$f" | wc -c)" "$(zstd -19 -c -q "$f" | wc -c)" \
-    "$(xz -9e -c "$f" | wc -c)"
+  g=$(gzip -9 -c "$f" | wc -c); z=$(zstd -19 -c -q "$f" | wc -c); x=$(xz -9e -c "$f" | wc -c)
+  printf '%-22s %-9s %-9s %-9s %s\n' "$f" "$(stat -c%s "$f")" "$g" "$z" "$x"
 done
 ```
 
@@ -305,11 +305,12 @@ depends on the test binary. `brotli` is not in this repo's dev shell and is fetc
 ```bash
 cd codetracer-trace-format-nim/tmp_profile_threshold_choice
 nix shell nixpkgs#brotli --command bash -c '
+set -euo pipefail   # a codec that fails stops the table instead of printing 0
 printf "%-30s %10s %10s %10s %10s %10s\n" file at-rest gzip-9 zstd-19 xz-9e brotli-11
 for f in raw_members_compact.ct raw_members_full.ct boundary_under.ct boundary_under_oracle.ct; do
-  printf "%-30s %10d %10d %10d %10d %10d\n" $f $(stat -c %s $f) \
-    $(gzip -9 -c $f | wc -c) $(zstd -19 -q -c $f | wc -c) \
-    $(xz -9e -c $f | wc -c) $(brotli -q 11 -c $f | wc -c)
+  g=$(gzip -9 -c $f | wc -c); z=$(zstd -19 -q -c $f | wc -c)
+  x=$(xz -9e -c $f | wc -c); b=$(brotli -q 11 -c $f | wc -c)
+  printf "%-30s %10d %10d %10d %10d %10d\n" $f $(stat -c %s $f) $g $z $x $b
 done'
 ```
 
