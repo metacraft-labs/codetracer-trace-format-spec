@@ -900,7 +900,9 @@ record, appended when that record is appended (fill-once) (`src/workloads/kfv.rs
 - **Predecessor of `t`** (`src/workloads/kfv.rs:230-286`):
   1. Binary-search the fences for the last one at or below `t`.
   2. Scan that block for the last record whose key is at or below `t`.
-  3. If that record is a tombstone, continue with the predecessor of its key minus 1.
+  3. If that record is a tombstone whose key is 0, there is no predecessor. If it is any other
+     tombstone, continue with the predecessor of its key minus 1. Each consecutive tombstone below
+     `t` costs one more step (DR-8); bounding the walk is §8.3 O-5.
 - **An insert whose key does not exceed the last key** is refused by the writer, naming the member.
   M1 applies only when keys arrive in ascending order.
 - **Dead space:** none.
