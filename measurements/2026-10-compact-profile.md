@@ -80,12 +80,22 @@ zstd -19 7.2% worse (17,309 to 18,557). Only xz -9e improves, and it improves en
 
 The mechanism, and it is arithmetic rather than a mystery. Undoing per-member compression is a
 trade: the input grows by the per-member compressor's ratio and the one-shot compressor then gets a
-whole-file view of it. It wins exactly when the one-shot ratio exceeds the per-member ratio.
+whole-file view of it. With `R` the raw image, `S` the stored image and `C` the one-shot
+compressor, raw wins exactly when `C(R) < C(S)`: the two compressed sizes, compared directly.
 
-| | per-member ratio (raw / stored) | one-shot gzip -9 ratio on raw | verdict |
-|---|---|---|---|
-| Aztec container | 85,118 / 18,148 = 4.7x | 85,118 / 14,839 = 5.7x | raw wins |
-| container A | 353,605 / 38,045 = 9.3x | 353,605 / 48,793 = 7.2x | raw loses |
+The per-member ratio does not decide it. Comparing the one-shot ratio on raw, `R / C(R)`, with the
+per-member ratio, `R / S`, tests `C(R) < S`, against the stored image *before* the one-shot pass.
+Container A's zstd -19 row is the counter-example: `353,605 / 18,557 = 19.1x` is well above the
+`9.3x` per-member ratio, yet raw is 18,557 bytes against 17,309 for the stored image. The ratio
+comparison can give the wrong sign wherever the stored members still compress, as they do here;
+it is reliable only where `C(S)` is close to `S`. The per-member ratio stays a useful description of how much redundancy
+per-member Zstd has already taken; the decision is the measured pair of sizes.
+
+| | per-member ratio (raw / stored) | gzip -9 of raw | gzip -9 of stored | verdict |
+|---|---|---|---|---|
+| Aztec container | 85,118 / 18,148 = 4.7x | 14,839 | 17,544 | raw wins |
+| container A | 353,605 / 38,045 = 9.3x | 48,793 | 18,169 | raw loses |
+| container A, zstd -19 | 9.3x | 18,557 | 17,309 | raw loses, although `R / C(R)` = 19.1x exceeds 9.3x |
 
 Container A's value stream is the reason: 308,890 raw bytes stored in 27,075, an 11.4x ratio that
 per-member Zstd already achieves because the data is repetitive by construction. There is very
@@ -210,10 +220,10 @@ own `events.log` with all three of its chunks inflated and concatenated -- asser
 "raw" means *the bytes the other profile would have compressed* rather than *the bytes this writer
 chose to emit*.
 
-### The arithmetic rule from the campaign's RESOLVED section reproduces, and it predicts the gzip reversal
+### The per-member-ratio comparison agrees here only because the stored members are incompressible
 
-The rule is that raw-plus-one-shot pays if and only if the one-shot ratio exceeds the per-member
-ratio. This container's per-member ratio is 204,434 / 33,858 = **6.04x**. Applying the rule per
+Raw-plus-one-shot pays exactly when `C(raw) < C(stored)` (see "One-shot compression" above). This
+container's per-member ratio is 204,434 / 33,858 = **6.04x**. The ratio comparison, per
 compressor, against the compact rows above:
 
 | compressor | one-shot ratio on the raw image | vs 6.04x per-member | predicted | measured |
@@ -223,12 +233,12 @@ compressor, against the compact rows above:
 | `xz -9e` | 204,434 / 20,624 = 9.91x | above | raw wins | raw wins, 39.3% better |
 | `brotli -q 11` | 204,434 / 23,463 = 8.71x | above | raw wins | raw wins, 29.9% better |
 
-Four for four, including the sign. This is a sixth container and the first non-reconstructed one,
-and the rule holds on it -- which is worth more than another win, because the rule is what the
-campaign actually decided on and a sample that only confirmed the conclusion would not have tested
-it. The per-member ratio here is 6.04x, between the five production traces' 3.1x--6.1x and
-container A's 9.30x, and the outcome is correspondingly between them: raw wins under three
-compressors and loses under the one whose 32 KiB window cannot see across a 204 KB payload.
+The signs agree on all four, and the container cannot test the ratio comparison: its stored
+members do not compress again (33,858 stored bytes become 33,462--34,004 under the four
+compressors), so `C(stored)` is within 1.2% of `stored` and the ratio comparison coincides with the
+size comparison. Container A, whose stored members still compress, separates the two and refutes
+the ratio comparison under zstd -19. On this container raw wins under three compressors and loses
+under the one whose 32 KiB window cannot see across a 204 KB payload.
 
 ### FINDING: brotli is NOT best in every row here. `xz -9e` beats it by 12%
 
