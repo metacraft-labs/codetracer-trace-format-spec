@@ -435,7 +435,7 @@ fill-once use the record protocol or copy-on-write (§4.3).
 
 | Id | Realization | Worst-case insert | Notes |
 |---|---|---|---|
-| **H1** | **Linear hashing** (Litwin) | splits one bucket per insert, so bounded; overflow chains bound lookups only on average | buckets hold `(fingerprint, record number)`; a split moves references, not records |
+| **H1** | **Linear hashing** (Litwin) | splits one bucket per insert, and an insert that would lengthen a chain past `max_chain` blocks splits that bucket at once; with a per-container hash key, no insert moves more than `max_chain` blocks | buckets hold `(fingerprint, record number)`; a split moves references, not records |
 | **H2** | **Extendible hashing** | a directory doubling is O(directory) unless the directory is itself a two-level table filled once | bucket splits are local; the directory is the pause risk |
 | **H3** | **Split-ordered list** (Shalev-Shavit) | bounded; the bucket array grows by doubling, lazily, and the list never reorganizes | the list nodes can *be* the records (a `next` word per record, fill-once), so inserting is a pointer store |
 | **H4** | **Hash trie / HAMT** over the key's bits | bounded by depth (`64 / bits_per_level`); no resize ever | with fixed-size nodes of fill-once slots it needs no copy-on-write; with compressed (bitmap) nodes a node grows by copy and pointer switch |
@@ -568,7 +568,9 @@ the benchmark took a shortcut, this section says so and specifies the production
   (`src/families/btree.rs:134`).
 - **The hash** that H1 and S3 use is splitmix64 (`src/util.rs:30-35`), over `u64` arithmetic modulo
   `2^64`: `z = k + 0x9E3779B97F4A7C15; z = (z ^ (z >> 30)) * 0xBF58476D1CE4E5B9;
-  z = (z ^ (z >> 27)) * 0x94D049BB133111EB; h(k) = z ^ (z >> 31)`.
+  z = (z ^ (z >> 27)) * 0x94D049BB133111EB; h(k) = z ^ (z >> 31)`. H1 mixes the member's 64-bit
+  `hash_key` into splitmix64 before taking the bucket, as `h(key ^ hash_key)` (§5.8.4). S3, built at
+  close where G6 does not apply (P9), hashes `h(key)`.
 - **A seal runs in phases.** Each phase hands its buffered bytes to the operating system in block
   order. It then publishes the in-place words and root entries that cover those bytes, in the page
   first and in the file after (`ctfs-container.md` §6, "Writing through the page"). A phase begins only
@@ -780,6 +782,8 @@ members unchanged.
 
 #### 5.8.4 H1, linear hashing (F3, live)
 
+☐ The hash key and the chain cap are planned ([record](issues/2026-11-30-h1-writers-hash-unkeyed-and-cap-no-chain-so-an-insert-has-no-worst-case-bound.md)).
+
 Three members: a **header**, the **bucket member** (primary blocks) and the **overflow member**.
 
 **Header** (256 bytes):
@@ -790,6 +794,7 @@ Three members: a **header**, the **bucket member** (primary blocks) and the **ov
 | `w1` | split pointer `p` |
 | `w2` | bucket count `nb = 2^L + p` |
 | `w3` | key count |
+| `w4` | `hash_key`, written when the member is created and never changed |
 
 `nb = 0` means an empty table (`src/families/hash.rs:209-214`).
 
@@ -807,18 +812,29 @@ Bucket `b`'s primary block is at `b * 4096` in the bucket member. Overflow block
 in the overflow member, numbered in allocation order. A block dropped before it was ever written
 still occupies its number, and is extended as zeros (`src/families/hash.rs:202-207`).
 
-- **Address** (`src/families/hash.rs:86-93`): `hk = h(key)`; `b = hk mod 2^L`; if `b < p`, then
-  `b = hk mod 2^(L+1)`.
+- **Hash key.** A writer draws `hash_key` at random, from the operating system's random source, when
+  it creates the member, so a recorded program, which cannot know the key, cannot choose keys that
+  fall into one bucket. A canonical repack writes `0` (§5.8.9), so that its output is a function of
+  content; a repack runs offline, where G6 does not apply (P9).
+- **Address** (`src/families/hash.rs:86-93`): `hk = h(key ^ hash_key)`; `b = hk mod 2^L`; if
+  `b < p`, then `b = hk mod 2^(L+1)`.
 - **Insert** (`src/families/hash.rs:94-174`):
-  1. Append the entry to the first block of `b`'s chain whose `count` is below 255. If there is none,
+  1. If appending the entry would lengthen `b`'s chain past `max_chain` blocks, split `b` before
+     appending, and compute the entry's address again.
+  2. Append the entry to the first block of `b`'s chain whose `count` is below 255. If there is none,
      allocate the next overflow block and link it from the chain's last block.
-  2. Increment the key count. If it now exceeds `0.75 * nb * 255`, split bucket `p`:
-     - every entry of `p`'s chain with `h(key) mod 2^(L+1) = p + 2^L` moves to the new bucket
+  3. Increment the key count. If it now exceeds `0.75 * nb * 255`, and step 1 split no bucket, split
+     bucket `p`:
+     - every entry of `p`'s chain with `hk mod 2^(L+1) = p + 2^L` moves to the new bucket
        `p + 2^L`;
      - trailing overflow blocks left empty are dropped, and become dead;
      - `p` increases by 1, and when it reaches `2^L`, `L` increases by 1 and `p` returns to 0.
 
-  At most one split happens per insert, so no insert does work proportional to the table.
+     An insert whose step 1 split a bucket leaves this split to the next insert.
+
+  At most one split happens per insert, so no insert moves more than `max_chain` blocks, and none
+  does work proportional to the table. `max_chain` is a writer constant, the same for every H1
+  member; §8.3 O-13 chooses its value.
 - **Seal** (`src/families/hash.rs:175-224`, `nim_finalists/corrmark_bench.nim:86-158`):
   - **Phase A.** Buckets created since the last seal are written whole, with their chains. Every
     overflow block allocated since the last seal is written whole, and the overflow member is
@@ -829,7 +845,7 @@ still occupies its number, and is extended as zeros (`src/families/hash.rs:202-2
 - **Lookup** (`src/families/hash.rs:242-269`): read the header, compute the address, and scan
   `[0, count)` of the primary block and of every block its `next` chain reaches. Each candidate is
   confirmed against its record. A chain longer than the overflow member's block count is damage.
-- **Attached readers:** the header's four words, as one mirror slot, and each block's word 0 and
+- **Attached readers:** the header's five words, as one mirror slot, and each block's word 0 and
   `next`, as one 2-word slot per block.
 - **Dead space:** the overflow blocks that splits drop: 74 to 438 KB at 10^6 correlation markers
   (REPORT.md §7, rule 4).
@@ -931,7 +947,8 @@ first-stored order, an H1 table's split history, or the seals the source was wri
    content by its own writer, in one seal:
    - bundled files in `filemap.bin` order, each file's streams copied whole;
    - the correlation index, its records in ascending key order and each key's entries in their
-     declared order, H1 built by inserting the records in that order, and S3 built after them;
+     declared order, H1 built with `hash_key` 0 by inserting the records in that order, and S3
+     built after them;
    - the page store, its records in ascending `(key, digest)` order, the heap in record order in
      frames of 4 MiB, and B1 built by inserting the records in that order;
    - snapshots in ordinal order, each one's parts copied whole in part-slot order, then its
@@ -1409,6 +1426,14 @@ Each item names its decision record. None blocks `CKF-4`. Each says what changes
     first-stored order, the correlation keys' first-seen order and thread creation order, and one
     carrying dead blocks, repack to byte-identical containers; the arms that keep the source's slot
     order or the page store's first-stored order are caught). Adopted as normative on 2026-10-28; this item is closed.
+- **O-13. H1's chain cap and keyed hash (DR-6).**
+  - *Open:* the value of `max_chain` (§5.8.4), and whether the keyed hash and the cap change DR-6's
+    measurements.
+  - *Measurement:* KF-M at 10^6 markers with the keyed hash and the cap, at several values of
+    `max_chain`: rule 2's structural test, rule 3's p99 reads, and an arm whose keys all fall into
+    one bucket under `hash_key` 0, where no insert may move more than `max_chain` blocks.
+  - *Result:* the value of `max_chain`, recorded here. If H1 with the cap loses rule 2 or rule 3 to
+    H4 fill-once 64, DR-6 reopens.
 
 ---
 
