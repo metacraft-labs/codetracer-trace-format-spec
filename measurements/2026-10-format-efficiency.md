@@ -15,7 +15,7 @@ corpus.
 | 3. `step-map.ns` storage (`internal-files.md` §"`step-map.ns`") | Version 2: keys delta-coded, step-id gaps run-length-coded, zstd chunks of about 64 KiB behind a small uncompressed chunk table. | 0.100 bytes per step against 8.07 for version 1 on maps of 1,000 steps or more, 81 times smaller (0.141 against 8.27 over all 288 maps, tiny ones included). The fastest-loading compressed layout measured in WASM: 4.7 ns/step against 7.0 for zstd'd gap varints. It costs 3.6 ns/step more than version 1 to load fully in WASM, counting the member's read from the page cache. |
 | 4. Empty members (`ctfs-container.md` §2) | `MapBlock = 0`, no block. | 839 of 19,080 members in the corpus are empty and each held a mapping block. |
 | 5. Members of at most one block (`ctfs-container.md` §2) | No mapping block; `MapBlock` carries the data block with bit 63 set. Container version 5. | Mapping blocks of such members are 27.4% of the corpus's bytes, and the median container shrinks by half. A tag rather than `Size <= BlockSize` because the size rule is unsound for a live reader and cannot be told apart from version 4's layout. |
-| 6. `events.dat` kinds (`trace-events.md` §"EventLogKind") | The kind byte is the recorder's exact `EventLogKind` ordinal, 0-13, and readers report it unchanged. | Zero bytes per record (the byte already exists). At most +5% of `events.dat` after zstd under a deliberately adversarial re-expansion of the collapsed kinds; nothing for a recorder that uses one kind per kind of event. |
+| 6. `events.dat` kinds (`trace-events.md` §"EventLogKind") | The kind byte is the recorder's exact `EventLogKind` ordinal, 0-13, and readers report it unchanged. | Zero bytes per record (the byte already exists). +5.1% of `events.dat` after zstd on this corpus (beam-erlang +5.1%, every other recorder below 3.6%) when every collapsed kind is re-expanded uniformly within its class, the worst case for this corpus's sequence of classes and not a ceiling for every recorder; nothing for a recorder that uses one kind per kind of event. |
 
 ## Corpus
 
@@ -455,7 +455,7 @@ Mapping blocks a container would not have under version 5's rules (one data bloc
 
 ### `events.dat` kinds
 
-| corpus | traces | records | stored bytes, kinds collapsed | kinds expanded at random within each class (upper bound) | cost | kind bytes seen (count) |
+| corpus | traces | records | stored bytes, kinds collapsed | kinds expanded at random within each class (worst case for this corpus) | cost | kind bytes seen (count) |
 |---|---:|---:|---:|---:|---:|---|
 | aiken-cardano | 20 | 7 | 216 | 219 | +3 B | 0:3 11:4 |
 | aztec-avm | 10 | 26 | 3599 | 3617 | +18 B | 12:26 |

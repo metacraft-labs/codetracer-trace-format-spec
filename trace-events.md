@@ -818,9 +818,10 @@ as other kinds, and its test had to stop asserting the kind. Every recording in 
 corpus carries only kinds 0, 4, 11 and 12 -- the four the Nim API could express.
 
 **Size.** The kind is one byte in either case, so preserving it adds nothing to the record. It can
-affect compression only through the variety of kinds a recording actually uses. As an upper bound,
-`measurements/2026-10-format-efficiency.md` §"`events.dat` kinds" re-expands every collapsed kind
-pseudo-randomly within its class: `events.dat` grows by at most 5%, almost all of it in one corpus
+affect compression only through the variety of kinds a recording actually uses.
+`measurements/2026-10-format-efficiency.md` §"`events.dat` kinds" measures the worst case for its
+corpus by re-expanding every collapsed kind pseudo-randomly within its class; the cost it reports
+is a figure for that corpus, not a ceiling for every recorder, and almost all of it is one corpus
 of 962,000 log events. A recorder that uses one kind for each kind of event pays nothing.
 
 ## Raw Byte Fidelity
