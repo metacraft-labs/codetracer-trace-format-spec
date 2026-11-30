@@ -59,12 +59,13 @@ Until one is chosen such a page is kept, as the sweeper keeps it.
 
 ## Confirmation
 
-`codetracer-trace-format-nim` branch `provisional/a-paused-writer-is-not-taken-over`,
-`tests/test_a_paused_writer_is_not_taken_over.nim`: a real hosted writer in a child process is
+No test has run yet. The test owed, drafted against `codetracer-trace-format-nim` `agents` @
+`3baa6ff3` (it type-checks there; it has not been run), to land on a `provisional/<property>`
+branch once it has failed for the stated reason, since Nim tests here have no expected-failure
+marker: `tests/test_a_paused_writer_is_not_taken_over.nim`: a real hosted writer in a child process is
 stopped with SIGSTOP for 11 s, then judged from the test process in the same pid and time
 namespaces; `writerAlive` must say alive, an attaching reader must leave the page `live` and named,
 and a co-writer must not settle it. Control: a hosted writer killed with SIGKILL is dead at once.
-The run is recorded in the commit that adds the test.
 
 Not covered by that test: the self-fence (item 4), whose observable form depends on how the seal
 reports the failure; it is owed with the fix, as a writer whose slot is marked `3` publishing more

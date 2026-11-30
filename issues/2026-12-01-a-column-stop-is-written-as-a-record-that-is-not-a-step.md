@@ -74,8 +74,10 @@ record per call, so a recorder that uses only that entry point writes the specif
 
 ## Confirmation
 
-`codetracer-trace-format-nim` branch `provisional/every-column-stop-is-a-step`,
-`tests/test_every_column_stop_is_a_step.nim`: records the same five stops (two lines, three further
+No test has run yet. The test owed, drafted against `codetracer-trace-format-nim` `agents` @
+`3baa6ff3` (it type-checks there; it has not been run), to land on a `provisional/<property>`
+branch once it has failed for the stated reason, since Nim tests here have no expected-failure
+marker: `tests/test_every_column_stop_is_a_step.nim`: records the same five stops (two lines, three further
 column stops) below position 128 and past it, through `registerStep` and `registerColumnStep`, and
 asserts that every exec record is a step, that `logicalStepCount` is 5 in both placements, and that
 the two counts agree. Control: the same stops through `registerStepWithColumn`, one call per stop,
