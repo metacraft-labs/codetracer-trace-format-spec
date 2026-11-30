@@ -1150,7 +1150,7 @@ Wire-format properties:
 
 | Property | `DeltaColumn` (chosen) | Extended `DeltaStep` (rejected) |
 |----------|------------------------|--------------------------------|
-| Wire compatibility with line-only readers | Additive — new tag 0x07; old readers reject cleanly via `meta.dat` bit 4 | Breaking — flag-byte prefix shifts every `DeltaStep` body |
+| Wire compatibility with line-only readers | Additive — new tag 0x07; old readers reject cleanly by `meta.dat` version | Breaking — flag-byte prefix shifts every `DeltaStep` body |
 | Column-only step cost | 2 bytes (separate event) | 4 bytes (flag + line delta = 0 + column delta) |
 | Line-only step cost | 2 bytes (unchanged) | 3 bytes (flag overhead) |
 | Mixed line+column step cost | 4 bytes (two events) | 4 bytes (one event) |
@@ -1223,7 +1223,7 @@ Layout B remains documented as a fallback. If a real column-aware recorder (P6.4
 
 ### Reader Behaviour and Back-Compat
 
-The column extension is signalled by a new flag bit in `meta.dat`. See `internal-files.md` §"Metadata (meta.dat)" for the current flag-byte layout and for which bits are allocated; every unallocated bit is reserved with strict rejection.
+The column extension is signalled by a flag bit in `meta.dat`. See `internal-files.md` §"Metadata (meta.dat)" for the flag layout: every bit of the u16 `flags` word is allocated, and a reader refuses every `meta.dat` version but the one it reads.
 
 **Allocation:** bit 4 — `FLAG_HAS_COLUMN_AWARE_STEPS`. When set:
 
@@ -1239,9 +1239,8 @@ When `FLAG_HAS_COLUMN_AWARE_STEPS` is clear (legacy default):
 
 Reader rules:
 
-1. A reader that **understands** the column-extension flag MUST honour both modes (load per-line tables when the flag is set; surface `column` as `None` when clear).
-2. A reader that **does not understand** the flag MUST detect the unknown bit (per the existing "reserved; readers reject when set" rule for unallocated bits in `internal-files.md`) and refuse to open the trace rather than silently misdecoding the step stream.
-3. Writers MUST NOT mix column-aware and line-only step records within a single trace. The flag is trace-global.
+1. A reader MUST honour both modes (load per-line tables when the flag is set; surface `column` as `None` when clear). Every reader of a `meta.dat` version that allocates bit 4 understands it, so no reader meets the bit as unknown: a reader of an older version refuses the newer version by name instead of misdecoding the step stream.
+2. Writers MUST NOT mix column-aware and line-only step records within a single trace. The flag is trace-global.
 
 `FLAG_HAS_COLUMN_AWARE_STEPS` is a *wire-format* flag — it says columns
 are present, not that they are sharp enough for breakpoint placement or
