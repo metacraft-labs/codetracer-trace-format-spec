@@ -66,18 +66,18 @@ representations from the same bytes:
 
 | representation | bytes | gzip -9 | zstd -19 | xz -9e |
 |---|---|---|---|---|
-| the container as served (version 5, 69.4% zero bytes) | 110,592 | 19,140 | 17,660 | 17,224 |
-| its members concatenated, every hole removed (as stored) | 38,045 | 18,169 | 17,309 | 16,632 |
-| its members concatenated and RAW (per-member Zstd undone) | 353,605 | **48,793** | **18,557** | **9,228** |
+| the container as served (version 5, 69.4% zero bytes) | 110,592 | 19,132 | 17,660 | 17,224 |
+| its members concatenated, every hole removed (as stored) | 38,045 | 18,151 | 17,309 | 16,632 |
+| its members concatenated and RAW (per-member Zstd undone) | 353,605 | **48,778** | **18,557** | **9,228** |
 
-Removing every hole, together with the root block, the header and the directory, is worth 971
+Removing every hole, together with the root block, the header and the directory, is worth 981
 bytes of gzip -9, 5.1% -- the same order as the 1,307 bytes / 6.9%
 measured on the Aztec container, so that half reproduces.
 
 ### FINDING: making the members raw is NOT worth 15.4% here. Under gzip it costs 2.7x
 
 The Aztec sample measured raw members as worth a further 2,705 bytes of gzip -9, 15.4%, on top of
-hole removal. On container A the same step makes gzip -9 **2.7x worse** (18,169 to 48,793) and
+hole removal. On container A the same step makes gzip -9 **2.7x worse** (18,151 to 48,778) and
 zstd -19 7.2% worse (17,309 to 18,557). Only xz -9e improves, and it improves enormously: 16,632 to
 9,228, a 44.5% reduction, and the smallest representation of this recording measured by anything.
 
@@ -97,7 +97,7 @@ per-member Zstd has already taken; the decision is the measured pair of sizes.
 | | per-member ratio (raw / stored) | gzip -9 of raw | gzip -9 of stored | verdict |
 |---|---|---|---|---|
 | Aztec container | 85,118 / 18,148 = 4.7x | 14,839 | 17,544 | raw wins |
-| container A | 353,605 / 38,045 = 9.3x | 48,793 | 18,169 | raw loses |
+| container A | 353,605 / 38,045 = 9.3x | 48,778 | 18,151 | raw loses |
 | container A, zstd -19 | 9.3x | 18,557 | 17,309 | raw loses, although `R / C(R)` = 19.1x exceeds 9.3x |
 
 Container A's value stream is the likely reason: 308,890 raw bytes stored in 27,075, an 11.4x
@@ -182,7 +182,7 @@ open("concat_raw.bin", "wb").write(bytes(raw))
 ```bash
 set -euo pipefail   # a codec that fails stops the table instead of printing 0
 for f in tmp_compact_container_layout/full.ct concat_stored.bin concat_raw.bin; do
-  g=$(gzip -9 -c "$f" | wc -c); z=$(zstd -19 -c -q "$f" | wc -c); x=$(xz -9e -c "$f" | wc -c)
+  g=$(gzip -n -9 -c "$f" | wc -c); z=$(zstd -19 -c -q "$f" | wc -c); x=$(xz -9e -c "$f" | wc -c)
   printf '%-22s %-9s %-9s %-9s %s\n' "$f" "$(stat -c%s "$f")" "$g" "$z" "$x"
 done
 ```
@@ -219,7 +219,7 @@ is the full profile with the writer's ordinary chunked zstd.
 | container at rest | 204,582 | 61,440 |
 | sum of member payloads | 204,434 | 33,858 |
 | zstd frame magics in the whole image | **0** | 3 |
-| `gzip -9` | 36,471 | 33,797 |
+| `gzip -9` | 36,448 | 33,777 |
 | `zstd -19` | **22,886** | 33,507 |
 | `xz -9e` | **20,624** | 34,004 |
 | `brotli -q 11` | **23,463** | 33,462 |
@@ -237,7 +237,7 @@ compressor, against the compact rows above:
 
 | compressor | one-shot ratio on the raw image | vs 6.04x per-member | predicted | measured |
 |---|---|---|---|---|
-| `gzip -9` | 204,434 / 36,471 = 5.61x | below | raw loses | raw loses, 7.9% worse |
+| `gzip -9` | 204,434 / 36,448 = 5.61x | below | raw loses | raw loses, 7.9% worse |
 | `zstd -19` | 204,434 / 22,886 = 8.93x | above | raw wins | raw wins, 31.7% better |
 | `xz -9e` | 204,434 / 20,624 = 9.91x | above | raw wins | raw wins, 39.3% better |
 | `brotli -q 11` | 204,434 / 23,463 = 8.71x | above | raw wins | raw wins, 29.9% better |
@@ -255,8 +255,8 @@ under the one whose 32 KiB window cannot see across a 204 KB payload.
 
 The campaign's RESOLVED section records brotli as "best in EVERY row" of its tables. On this
 container it is not: `xz -9e` is 20,624 against brotli's 23,463, 12.1% smaller, and `zstd -19` at
-22,886 also beats it. Brotli is still comfortably better than `gzip -9` (23,463 against 36,471,
-35.7%) and it is still the right choice, but the reason is the browser-transparency column and not
+22,886 also beats it. Brotli is still comfortably better than `gzip -9` (23,463 against 36,448,
+35.6%) and it is still the right choice, but the reason is the browser-transparency column and not
 a size win it does not have on this sample. Recorded because "best in every row" is the kind of
 claim a reader will quote, and on a sixth container it is false. This is a SYNTHETIC recording, so
 it is a second sample rather than a refutation of the five production traces -- the same caveat
@@ -271,7 +271,7 @@ which is what makes it the extreme case rather than a typical one.
 | quantity | COMPACT (raw members) | FULL (per-member zstd) |
 |---|---|---|
 | container at rest | 1,048,670 | 16,384 |
-| `gzip -9` | 2,763 | 358 |
+| `gzip -9` | 2,745 | 333 |
 | `zstd -19` | 268 | 280 |
 | `xz -9e` | 432 | 360 |
 | `brotli -q 11` | **192** | 285 |
@@ -285,8 +285,8 @@ before storage or at serve time (192 against 285 bytes under `brotli -q 11`), an
 serve time costs the server that work on every request. `ctfs-container.md` §1e requires the three
 figures to be reported separately; this is the measurement behind it.
 
-Note also that `gzip -9` is 14x worse than `brotli -q 11` on the compact row (2,763 against 192)
-while being only 1.26x worse on the full row. The 32 KiB window does reach a 17-byte period;
+Note also that `gzip -9` is 14x worse than `brotli -q 11` on the compact row (2,745 against 192)
+while being only 1.17x worse on the full row. The 32 KiB window does reach a 17-byte period;
 what caps gzip is deflate's 258-byte maximum match, so 1 MB costs at least about 4,064 matches. A
 pure 17-byte repeat of 1,048,570 bytes gzips (-9) to 2,615 bytes. This is a different mechanism
 from container A's reversal.
@@ -318,7 +318,7 @@ nix shell nixpkgs#brotli --command bash -c '
 set -euo pipefail   # a codec that fails stops the table instead of printing 0
 printf "%-30s %10s %10s %10s %10s %10s\n" file at-rest gzip-9 zstd-19 xz-9e brotli-11
 for f in raw_members_compact.ct raw_members_full.ct boundary_under.ct boundary_under_oracle.ct; do
-  g=$(gzip -9 -c $f | wc -c); z=$(zstd -19 -q -c $f | wc -c)
+  g=$(gzip -n -9 -c $f | wc -c); z=$(zstd -19 -q -c $f | wc -c)
   x=$(xz -9e -c $f | wc -c); b=$(brotli -q 11 -c $f | wc -c)
   printf "%-30s %10d %10d %10d %10d %10d\n" $f $(stat -c %s $f) $g $z $x $b
 done'
