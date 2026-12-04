@@ -52,7 +52,11 @@ is only the recorder's own small fixtures. No MCR recording is included: those c
   (`src/ctfs.rs`), not either implementation's, so a measurement cannot inherit a bug from the code
   it is judging, and it reads whatever writer revision a recorder shipped with. It decodes
   `steps.dat` to a writer-independent record list: absolute positions for the position records,
-  verbatim bytes for the rest. `calls.dat` supplies the call and return points that the 2026-09 rule
+  verbatim bytes for the rest. Deltas resolve against one cursor shared by all threads, reset at
+  each chunk start as the readers reset it; a chunk whose first position record is a delta (see
+  §"Readers and the step-encoding anchors") is decoded with the cursor carried over from the
+  previous chunk, which is the position the writer computed it from, and is counted in
+  §"Corpus by recorder". `calls.dat` supplies the call and return points that the 2026-09 rule
   anchors on.
 - **Re-encoding.** Every candidate rule re-encodes the same record list and is chunked as written:
   4096 records per chunk, one zstd level-3 frame each. Each encoding is decoded again and checked
