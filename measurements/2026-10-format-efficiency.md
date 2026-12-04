@@ -535,10 +535,11 @@ process crash) and not synchronisation (survives power loss).
 ### `values.dat` event tags in the corpus
 
 `examples/value_tags.rs`, counts per corpus. Tags 0 (`StepValues`), 3 (`DropVariables`) and 9
-(`Assignment`) occur; tags 1 and 4-8 do not -- not because no recorder emits them, but because every
-corpus recording that would carry them was written through the Nim writer, which dropped them
-(the Python recorder emits `BindVariable` and logged "bind_variable records are dropped" on every
-run). The spec therefore keeps all ten tags, and both writers and readers must handle them
+(`Assignment`) occur. Tag 2 (`DropVariable`) does not: the Nim writer handled it, and no corpus
+recorder emitted it. Tags 1 and 4-8 do not occur either -- not because no recorder emits them, but
+because every corpus recording that would carry them was written through the Nim writer, which
+dropped them (the Python recorder emits `BindVariable` and logged "bind_variable records are
+dropped" on every run). The spec therefore keeps all ten tags, and both writers and readers must handle them
 (`trace-events.md` §"Value Stream").
 
 ### Steps at line 0
