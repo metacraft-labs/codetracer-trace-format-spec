@@ -153,10 +153,16 @@ def dec(v):
 
 d = open("tmp_compact_container_layout/compact.ct", "rb").read()
 n = struct.unpack_from("<I", d, 24)[0]
+assert 28 + 24 * n <= len(d), "directory runs past the file"
 mem, order = {}, []
 for i in range(n):
     name, off, ln = struct.unpack_from("<QQQ", d, 28 + 24 * i)
-    nm = dec(name); mem[nm] = d[off:off + ln]; order.append(nm)
+    nm = dec(name)
+    assert nm and nm not in mem, f"empty or duplicate member name {nm!r}"
+    assert 28 + 24 * n <= off and off + ln <= len(d), f"{nm}: range outside the body"
+    mem[nm] = d[off:off + ln]; order.append(nm)
+# §1d's size identity: the body is exactly the members, so nothing is missing or extra.
+assert len(d) == 28 + 24 * n + sum(len(v) for v in mem.values()), "size identity fails"
 
 def unzstd(b):
     return subprocess.run(["zstd", "-d", "-c", "-q"], input=b,
@@ -173,6 +179,8 @@ for nm in order:
         idx = mem[idxn]; k = (len(idx) - 4) // 8
         offs = [struct.unpack_from("<Q", idx, 4 + 8 * j)[0] for j in range(k)]
         offs.append(len(p))
+        assert offs[0] == 0 and all(a < b for a, b in zip(offs, offs[1:])), \
+            f"{idxn}: chunk offsets not increasing within {nm}"
         out = b"".join(unzstd(p[offs[j]:offs[j + 1]]) for j in range(k))
     raw += out
 open("concat_stored.bin", "wb").write(bytes(stored))
