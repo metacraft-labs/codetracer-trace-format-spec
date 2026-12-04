@@ -24,7 +24,8 @@ and for most languages we added larger programs written for this purpose (interp
 sorting, graph algorithms, numeric loops, simulations), so that loops, recursion and deep call
 trees are all represented. `tools/ctfs-measure/corpus/` holds the recording scripts, the added
 programs and `MANIFEST.tsv`, which lists every recording with its size, exec-record count and
-SHA-256. The recordings themselves are not committed (they are 370 MB, and recordings are refused
+SHA-256. The recordings themselves are not committed (they are 278,589,440 bytes, the sum of
+`MANIFEST.tsv`'s sizes, and recordings are refused
 by this repository's hooks).
 
 Recorder revisions at recording time: codetracer-python-recorder `030a8e8f54`,
