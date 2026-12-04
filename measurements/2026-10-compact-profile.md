@@ -275,9 +275,11 @@ which is what makes it the extreme case rather than a typical one.
 **At rest the compact container is 64x larger. Served under `brotli`, it is 33% smaller.** Both
 figures are of the same two files. This is the clearest available statement of why the three sizes
 -- at rest, on the wire, and as the loader sees it -- have to be reported separately: the compact
-profile's raw members are a bet on the serving path, and a compact archive that is NOT stored
-pre-compressed is strictly worse than a full container on every axis except load-path simplicity.
-`ctfs-container.md` §1e says so normatively; this is the measurement behind it.
+profile's raw members are a bet on the serving path. At rest and uncompressed, the compact archive
+is the larger by far; on the wire it is the smaller once it is compressed, whether that happens
+before storage or at serve time (192 against 285 bytes under `brotli -q 11`), and compressing at
+serve time costs the server that work on every request. `ctfs-container.md` §1e requires the three
+figures to be reported separately; this is the measurement behind it.
 
 Note also that `gzip -9` is 14x worse than `brotli -q 11` on the compact row (2,763 against 192)
 while being only 1.26x worse on the full row. The 32 KiB window does reach a 17-byte period;
