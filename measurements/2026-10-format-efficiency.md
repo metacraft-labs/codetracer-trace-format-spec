@@ -76,8 +76,9 @@ is only the recorder's own small fixtures. No MCR recording is included: those c
     §"Largest maps, native" (`decode-bench stepmap`) and §"Every candidate on the largest maps
     (native)" (`ctfs-measure stepmap-latency`) come from two tools that time different work under
     the same "full load" and "cold lookup" labels, so their figures are not comparable with each
-    other: the same trace, layout and inflater differ by up to 1.9x between them (152.5 against
-    240.1 µs for `ruby/interpreter.ct` `packed` `CZstd`). Within one table, too, each column is a
+    other: the same trace, layout and inflater differ by up to 6.2x in full load between them
+    (648.7 against 104.1 µs for `beam-erlang/stress_calls_killed_at_timeout/erl.ct` `packed`
+    `CZstd`) and by up to 7.3x in one cold lookup (639.6 against 88.0 µs, the same row). Within one table, too, each column is a
     separate timing and not the sum of the one before it and a read: in §"Largest maps, native"
     `ruby/recursion.ct` `packed` `CZstd` shows 72.8 µs for read + full load against 106.2 µs for
     full load alone, an inversion the noise bound does not explain, so subtracting the columns does
