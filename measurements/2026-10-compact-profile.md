@@ -239,9 +239,11 @@ compressor, against the compact rows above:
 | `brotli -q 11` | 204,434 / 23,463 = 8.71x | above | raw wins | raw wins, 29.9% better |
 
 The signs agree on all four, and the container cannot test the ratio comparison: its stored
-members do not compress again (33,858 stored bytes become 33,462--34,004 under the four
-compressors), so `C(stored)` is within 1.2% of `stored` and the ratio comparison coincides with the
-size comparison. Container A, whose stored members still compress, separates the two and refutes
+members barely compress again. The four compressors were run on the whole 61,440-byte full
+container, not on its 33,858 bytes of member payload alone, and it becomes 33,462--34,004 bytes,
+within 1.2% of the payload. The payload-only figure, `C(stored payload)`, was not taken for C;
+`C(full container)` stands in for it here, and being within 1.2% of `stored` it makes the ratio
+comparison coincide with the size comparison. Container A, whose stored members still compress, separates the two and refutes
 the ratio comparison under zstd -19. On this container raw wins under three compressors and loses
 under the one whose 32 KiB window cannot see across a 204 KB payload.
 
