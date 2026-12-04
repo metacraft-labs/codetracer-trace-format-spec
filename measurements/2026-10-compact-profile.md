@@ -153,16 +153,18 @@ def dec(v):
 
 d = open("tmp_compact_container_layout/compact.ct", "rb").read()
 n = struct.unpack_from("<I", d, 24)[0]
+# §1d's reader checks 1-4 and 6, in directory order: the directory fits, each member
+# begins where the one before it ends, and the last one ends the file.
 assert 28 + 24 * n <= len(d), "directory runs past the file"
-mem, order = {}, []
+mem, order, end = {}, [], 28 + 24 * n
 for i in range(n):
     name, off, ln = struct.unpack_from("<QQQ", d, 28 + 24 * i)
     nm = dec(name)
     assert nm and nm not in mem, f"empty or duplicate member name {nm!r}"
-    assert 28 + 24 * n <= off and off + ln <= len(d), f"{nm}: range outside the body"
-    mem[nm] = d[off:off + ln]; order.append(nm)
-# §1d's size identity: the body is exactly the members, so nothing is missing or extra.
-assert len(d) == 28 + 24 * n + sum(len(v) for v in mem.values()), "size identity fails"
+    assert off == end, f"{nm}: offset {off}, expected {end}"
+    end = off + ln
+    mem[nm] = d[off:end]; order.append(nm)
+assert end == len(d), f"{len(d) - end} bytes after the last member"
 
 def unzstd(b):
     return subprocess.run(["zstd", "-d", "-c", "-q"], input=b,
