@@ -59,8 +59,11 @@ is only the recorder's own small fixtures. No MCR recording is included: those c
   §"Corpus by recorder". `calls.dat` supplies the call and return points that the 2026-09 rule
   anchors on.
 - **Re-encoding.** Every candidate rule re-encodes the same record list and is chunked as written:
-  4096 records per chunk, one zstd level-3 frame each. Each encoding is decoded again and checked
-  against the positions it was built from before its size is counted.
+  4096 records per chunk, one zstd level-3 frame each. A rule decides only how each position
+  record is written; every other record is copied verbatim and in place, so the record count, the
+  exec-record indices and the non-position payloads are the same under every rule. Each encoding
+  is decoded again and checked against the positions it was built from before its size is
+  counted; the decoder walks every non-position record by its layout and refuses an unknown tag.
 - **Step maps.** For each line-only recording, the map is the container's own `step-map.ns` where
   there is one, and is otherwise built from the decoded steps. Every candidate layout is decoded and
   compared list by list with the map it encodes.
