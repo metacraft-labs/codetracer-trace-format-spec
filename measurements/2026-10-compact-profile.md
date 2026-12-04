@@ -100,11 +100,15 @@ per-member Zstd has already taken; the decision is the measured pair of sizes.
 | container A | 353,605 / 38,045 = 9.3x | 48,793 | 18,169 | raw loses |
 | container A, zstd -19 | 9.3x | 18,557 | 17,309 | raw loses, although `R / C(R)` = 19.1x exceeds 9.3x |
 
-Container A's value stream is the reason: 308,890 raw bytes stored in 27,075, an 11.4x ratio that
-per-member Zstd already achieves because the data is repetitive by construction. There is very
-little cross-member redundancy left for a one-shot pass to find, and gzip's 32 KiB window cannot
-reach across 353 KB to find what there is. xz -9e, with a window orders of magnitude larger, can,
-and does.
+Container A's value stream is the likely reason: 308,890 raw bytes stored in 27,075, an 11.4x
+ratio that per-member Zstd already achieves because the data is repetitive by construction. The
+explanation the numbers fit is that little redundancy is left for a one-shot pass to find, and
+that gzip's 32 KiB window cannot reach what there is across 353 KB while xz -9e's, orders of
+magnitude larger, can. The experiment does not isolate it: each row changes the codec, its
+settings and the chunk boundaries together, so it cannot tell redundancy between members from
+redundancy within one member across its own chunks, and the image size does not give the
+distance between useful matches. Separating them takes one codec at one setting over single raw
+chunks, single raw members and all raw members concatenated.
 
 **What this does and does not change.** It does not touch §1d or the structural reduction above,
 both of which are independent of any compressor. It does mean the claim "about two thirds of the
