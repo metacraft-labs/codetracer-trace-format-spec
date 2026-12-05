@@ -80,3 +80,7 @@ Not yet confirmed. Owning behaviour: the reference appender, `codetracer-trace-f
 
 The tests belong in the library's append tests next to the existing "abandon between phases"
 test that §5 asks for.
+
+## 2026-12-05 — re-found and re-checked (spec-review batch k009)
+
+A later pass over the same cluster re-found this finding ("Crash-atomic publication is assumed without an implementing mechanism."). An independent checker, given only the claim and its citations, re-read them at `1b21e57` and returned `holds` (mistake, medium). The record stays provisional: the expectation depends on the operating-system probe of its Confirmation (whether a process kill can tear one multi-page `pwrite`), so no spec change was made before that measurement.

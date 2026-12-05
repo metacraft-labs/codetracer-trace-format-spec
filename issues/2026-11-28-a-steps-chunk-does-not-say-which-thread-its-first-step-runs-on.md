@@ -72,3 +72,9 @@ Not yet confirmed. Owning behaviour: the reference step readers (`codetracer-tra
   thread.
 
 Exact comparison. Platform-independent. The test belongs with each reader's seek tests.
+
+## 2026-12-05 — re-found and re-checked (spec-review batch k009)
+
+A later pass over the same cluster re-found this finding ("Compression restart points do not restore semantic decoder state."). An independent checker, given only the claim and its citations, re-read them at `1b21e57` and returned `holds in part` (gap, medium). The place/binding half of the re-found claim did not hold (each step's value record carries every value visible at that step); the thread half is this record. The recommendation there is a writer rule: every chunk of a multi-thread recording opens with a `ThreadSwitch`.
+
+The decision is put to the operator as Q-k009-3 in the batch's questions, with the options above, a recommendation and drafted wording; this record is closed or continued with the answer.

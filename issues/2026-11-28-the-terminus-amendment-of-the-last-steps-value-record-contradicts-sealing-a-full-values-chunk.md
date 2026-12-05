@@ -113,3 +113,9 @@ of authority does not settle it. Both documents are normative, and neither state
 over the other for this case. Answer 1 changes `ctfs-container.md` §6 rules 2 and 5 and the
 writers' seal logic. Answer 2 changes `trace-events.md` §"Value Stream Events", every reader, and
 the writers.
+
+## 2026-12-05 — re-found and re-checked (spec-review batch k009)
+
+A later pass over the same cluster re-found this finding ("The mandatory terminus amendment conflicts with immutable compressed chunks."). An independent checker, given only the claim and its citations, re-read them at `1b21e57` and returned `holds` (contradiction, medium). Answer 1 (the tail is withheld) is recommended there; it pairs with the joint-prefix reader rule landed in `ctfs-container.md` (`78063a0`).
+
+The decision is put to the operator as Q-k009-2 in the batch's questions, with the options above, a recommendation and drafted wording; this record is closed or continued with the answer.
