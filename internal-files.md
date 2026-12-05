@@ -51,6 +51,7 @@ carrying them is refused.
 | `linehits.tc` | a step's location address (`global_position_index`): the global line index in a line-only trace, a byte-offset position in a column-aware one; the keys are the addresses that were hit | exact | V2 (step-id list) | close-time, after `step-map.ns`, when enabled | F5, or F1 over the address space in a line-only trace | S2 (the `ctfs-container.md` §8a image) | F1 D2 over the global line index (line-only traces; one record per line, hit or not) against S1, S2, S3; decided by the measured fraction of addresses hit. A column-aware trace's address space is too sparse for F1 |
 | `corrmark.ns` | `XXH64` of a correlation key: sparse, uniform | exact, confirmed against the bucket | V2 (a bucket of 60-byte entries) | close-time, after `linehits.tc`, only when a marker or span coverage was declared (§"Correlation Index") | F5 | S2 (the §8a image) | S3 (a static hash) and S1; a replacement keeps the property that the image is a function of its entries |
 | `spantype.ns` | span type id: dense, writer-assigned | exact | V1 | close-time, after the span stream's last chunk | F1 (static) | a flat table (SPTY v1) | unchanged |
+| `filters` (`.dat` + `.off`) | provenance entry index (`meta.dat` flag bit 3): dense, writer-assigned | exact, enumeration | V1 (a filter file's bytes) | once, right after `meta.dat` | F1 | D2 (Variable-Size Record Table) | unchanged |
 | `pathhash.dat` | `paths.dat` id: dense, writer-assigned | exact | V1 (17 bytes) | live, append-only, with the path record | F1 | a Fixed-Size Record Table | unchanged |
 | `memreads.tc` | memory address | exact | V2 | no writer | F3 or F5 | specified only | — |
 
@@ -825,6 +826,28 @@ is written at close, after `step-map.ns`, and covers the steps recorded after it
 line-only traces and is the member a reader should prefer; `linehits.tc` also serves column-aware
 traces.
 
+#### `filters.dat` / `filters.off` — the filter files
+
+The bytes of the trace filter files that were active for the recording
+([Materialized-Trace-Filters.md](Materialized-Trace-Filters.md) § 7), so a
+trace can be audited wherever it goes. The pair is a Variable-Size Record
+Table (§"Variable-Size Record Table (dat + off)"). Record `i` holds, unchanged,
+the bytes whose SHA-256 is entry `i`'s `sha256` in `meta.dat`'s flag-bit-3
+block: the filter file's bytes, or an inline filter's embedded TOML string.
+The record count equals `trace_filter_count`.
+
+A writer writes the pair once, right after `meta.dat` (`ctfs-container.md`
+§6, "Block placement", rules 4 and 6), when it sets
+`FLAG_HAS_TRACE_FILTER_PROVENANCE`, and never otherwise: the filter chain is
+fixed before the first event (Materialized-Trace-Filters.md § 2). A
+`trace_filter_count` of `0` gives an empty table.
+
+A reader that audits a trace checks each record against its entry's
+`sha256`, and reports a record that does not match, or a record count that
+differs from `trace_filter_count`, naming the entry. A trace that sets the
+flag and has no `filters.dat` names its filters but cannot be audited from
+itself; tooling says so and does not refuse the trace for it.
+
 #### Memory writes are not part of a runtime trace
 
 A runtime recorder observes variables and their values, never machine addresses; a change to a
@@ -1241,7 +1264,7 @@ block below follows the layout-snapshot block (or, if upstream
 flag bits are clear, follows the most recent populated block per
 the same composition rules). The provenance captures which filter
 files were active for the recording session, in their composition
-order, per [Trace-Filters.md](Trace-Filters.md) § 7:
+order, per [Materialized-Trace-Filters.md](Materialized-Trace-Filters.md) § 7:
 
 ```
   trace_filter_count: varint
@@ -1255,7 +1278,7 @@ Notes:
 - Entries appear in composition order: builtin default first, then
   project auto-discovered filter, then env-var filters, then CLI
   `--trace-filter:` arguments. See
-  [Trace-Filters.md](Trace-Filters.md) § 5 for the composition rules.
+  [Materialized-Trace-Filters.md](Materialized-Trace-Filters.md) § 5 for the composition rules.
 - The `path` field MAY use sentinel values for filters that aren't
   loaded from a real file path — `<inline:builtin-default>` is the
   recommended sentinel for the recorder-embedded default. Sentinel
@@ -1270,8 +1293,11 @@ Notes:
   trace filters MUST set the flag and emit at least the builtin
   default entry.
 - Schema-versioning for the filter chain itself lives in each filter
-  file's `[meta] version = N` field (Trace-Filters.md § 11); the
+  file's `[meta] version = N` field (Materialized-Trace-Filters.md § 11); the
   `meta.dat` block only records provenance, not the rules.
+- A writer that sets this flag also writes the bytes of every entry's
+  filter file to `filters.dat` / `filters.off`, record `i` for entry `i`
+  (§"`filters.dat` / `filters.off` — the filter files").
 
 The canonical writer is `writeMetaDatToBuffer` in
 `codetracer-trace-format-nim/src/codetracer_trace_writer/meta_dat.nim`.
