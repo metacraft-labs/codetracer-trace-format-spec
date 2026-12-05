@@ -129,13 +129,21 @@ that one sign.
 
 ## Reproducing
 
+**Inputs.** Container A and the one-shot table come from `codetracer-trace-format-nim` at
+`24f3db0`; the CCP-4 containers from `0960088`. The compressors are gzip 1.14, zstd 1.5.7, xz 5.8.4
+and brotli 1.2.0, all from nixpkgs `b25309931cfda5f0b8805f462a29897eeae50168`; run every command
+below inside `nix shell github:NixOS/nixpkgs/b25309931cfda5f0b8805f462a29897eeae50168#{gzip,zstd,xz,brotli}`. With these inputs every byte count in this
+document's tables is reproduced exactly.
+
 The structural table, and the two verification arms behind it:
 
 ```bash
-cd codetracer-trace-format-nim
+cd codetracer-trace-format-nim && git checkout 24f3db0
 nix develop --command bash -c \
   'CCP2_KEEP_FIXTURES=1 nim c -r -d:release -p:src tests/test_compact_container_layout.nim'
-# leaves tmp_compact_container_layout/{full.ct,compact.ct}
+# leaves tmp_compact_container_layout/{full.ct,compact.ct}:
+#   full.ct     110,592 bytes  sha256 7a4f24e6dd969c0bdc88884f55ab2944407272752446b261af5aef5cf02ae2c1
+#   compact.ct   38,481 bytes  sha256 f1f9feaa538d8cbc0184c3f8ef4dde84e747f59f2f37f434948af331fc932c67
 ```
 
 The one-shot table, from those two files. `compact.ct` IS the hole-free concatenation plus a
@@ -211,10 +219,14 @@ Produced by `codetracer-trace-format-nim/tests/test_profile_threshold_choice.nim
 `src/codetracer_profile_writer.nim`. Reproduce with:
 
 ```bash
-cd codetracer-trace-format-nim
+cd codetracer-trace-format-nim && git checkout 0960088
 nix develop --command bash -c \
   'CCP4_KEEP_FIXTURES=1 nim c -r -d:release -p:src tests/test_profile_threshold_choice.nim'
-# leaves tmp_profile_threshold_choice/ with both containers of every pair
+# leaves tmp_profile_threshold_choice/ with both containers of every pair, among them:
+#   raw_members_compact.ct    204,582  sha256 23558d1356009cb87cc89d63eed45bb10ce1b61844a92a4528bbc018a57733e4
+#   raw_members_full.ct        61,440  sha256 a4dce7064478aba1554ef0d2b2f9e76d6989a1709b67127ea42f080e810da141
+#   boundary_under.ct       1,048,670  sha256 154fa796cd346535d2cc7bd6c7a7563e546a57080ac0b394a221ec608116d8af
+#   boundary_under_oracle.ct   16,384  sha256 1eafe2638e00b08a92aa7c0ea78e0b126a220c763212fa3ec44011bb432929c8
 ```
 
 ## C: a 12,000-event recording, written both ways
@@ -320,11 +332,12 @@ table is the control: without it the arm asserting "same path" would pass on eit
 ## Reproducing the CCP-4 compression tables
 
 The four compressed columns are taken from the kept fixtures with the CLI tools, so nothing in them
-depends on the test binary. `brotli` is not in this repo's dev shell and is fetched for the reading:
+depends on the test binary. `brotli` is not in this repo's dev shell, so the codecs come from the
+pinned nixpkgs of §"Reproducing":
 
 ```bash
 cd codetracer-trace-format-nim/tmp_profile_threshold_choice
-nix shell nixpkgs#brotli --command bash -c '
+nix shell github:NixOS/nixpkgs/b25309931cfda5f0b8805f462a29897eeae50168#{gzip,zstd,xz,brotli} --command bash -c '
 set -euo pipefail   # a codec that fails stops the table instead of printing 0
 printf "%-30s %10s %10s %10s %10s %10s\n" file at-rest gzip-9 zstd-19 xz-9e brotli-11
 for f in raw_members_compact.ct raw_members_full.ct boundary_under.ct boundary_under_oracle.ct; do
