@@ -48,6 +48,22 @@ through skipped frames are paired with the emitted calls, and that definitions r
 emitted events are emitted even when their file is skipped. Fixtures for callback, recursion
 through a skipped frame, and exceptional unwind go with it.
 
+## Decision and plan
+
+The owner decided on 2026-12-04: a call across a skipped scope attaches to its nearest traced
+ancestor, with a pairing rule for unwinds. `Trace-Filters.md` §4 "Skipped scopes in the call tree"
+now states the projection, the exactly-once closing of every emitted call (a return or
+`register_return_exception`), the unwind rule and the definitions rule. The text gap is closed.
+What stays open is that no recorder has been shown to follow it:
+
+1. The Python recorder disables a skipped code object's events, so a callback attaches to the last
+   emitted frame, as decided. Its unwind pairing through a skipped frame is not measured.
+2. The Nim VM tracer (codetracer-nim, TF-M4) and every later Tier-1 recorder implement the section
+   as written.
+3. The cross-recorder test in "Confirmation" below, with the decided parent as its expected value,
+   added to the cross-recorder filter conformance tests. The record closes when it passes for the
+   Python recorder and one more Tier-1 recorder.
+
 ## Evidence
 
 Inferred from reading. The absence was checked by the search below. An independent reader checked
@@ -74,7 +90,7 @@ The text gap is shown by the search above. The behavioural consequence is not ye
 confirm it: a program in which traced `a` calls `b` from a skipped file, `b` calls traced `c`,
 and in a second run `c` raises through `b` and `a` catches it. Record it with a filter that skips
 `b`'s file, under the Python recorder and under one more recorder that implements Tier 1.
-Assertions: in both traces `c`'s call has the same parent, every emitted call has exactly one
+Assertions: in both traces `c`'s call has `a`'s call as its parent, every emitted call has exactly one
 closing return or unwind, and every path and function id that `c`'s events use is defined.
 Control: the same program with no filter, in which both recorders agree. This belongs with the
 cross-recorder filter conformance tests.
