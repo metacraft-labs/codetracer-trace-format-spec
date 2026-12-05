@@ -7,6 +7,18 @@ Everything below is derived from a single campaign that aligned the two
 reference writers to this specification. Every example is a real defect, and
 every one of them sat behind a test suite that was passing.
 
+## Qualification
+
+A writer or reader of this format is conformant when every reference reader
+reads, from every reference writer, a non-empty fixture of every record family,
+and asserts the resolved entries, not identifiers or counts. Each such test is
+shown to fail against a deliberately broken input. A missing writer–reader
+pair, or a fixture whose emptiness makes an assertion vacuous, fails
+qualification.
+
+Qualification is a release gate: a reference writer or reader is released only
+from a change whose writer-by-reader matrix runs complete and passes.
+
 ## The thesis
 
 **A check fails to fail when the thing it examines is produced by the same
@@ -120,7 +132,7 @@ the moment a test asked what the arguments were **called**. Likewise, the type
 ids that resolved to the wrong record passed every count; they failed a test
 that asked which type each id resolved to.
 
-> **Where a record carries an identifier into a table, a conformance test SHOULD
+> **Where a record carries an identifier into a table, a conformance test MUST
 > assert the resolved entry, not the identifier and not the number of them.**
 
 This is why the round-trip tests in this format's implementations assert
@@ -138,7 +150,7 @@ round-trips — the test was wrong, not the code, and only running it against th
 bug revealed which. It also found that a suite's *own* vacuity check had gone
 vacuous.
 
-> **A regression test SHOULD be demonstrated to fail against the defect it
+> **A regression test MUST be demonstrated to fail against the defect it
 > describes, in the same change that introduces it.**
 
 ### Two smaller habits
