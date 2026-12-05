@@ -224,6 +224,36 @@ The composition runs once per scope, in the classifier (§6): the pattern
 list is built once and cached with the decision, so a value costs at most
 one selector test per collected pattern until the first match.
 
+### Skipped scopes in the call tree
+
+Skipping a scope removes its frames from the emitted call tree without
+cutting the tree: the emitted tree is the runtime stack with the skipped
+frames left out ([trace-events.md](trace-events.md) §"Call Stream (`calls.dat`)").
+
+- A call into a traced scope is emitted with its nearest traced ancestor
+  frame as its parent (`parent_key`), and its `depth` counts traced
+  ancestors only. A call with no traced ancestor is a root call.
+- A skipped frame emits nothing: no call record, step, value, `Raise` or
+  `Catch` event, and no return.
+- Every emitted call is closed exactly once, when its own frame leaves:
+  by a return, or by its exceptional exit (`register_return_exception`)
+  when an exception leaves it, wherever the exception was raised. Since
+  skipped frames open no call, the call a writer closes is always the
+  innermost emitted one.
+- An exception that unwinds from a traced frame through skipped frames
+  into a traced ancestor closes each traced frame it leaves with its
+  exceptional exit; the ancestor records the `Catch` if it handles the
+  exception, or exits by it if it does not. An exception raised in a
+  skipped frame reaches a traced frame the same way, as if raised by a
+  call that frame made.
+- A path, function or type that an emitted event references is defined
+  in the trace even when it belongs to a skipped scope.
+
+Example: traced `a` calls `b` in a skipped file, and `b` calls traced `c`.
+`c`'s call has `a`'s as its parent, one level below it. When `c` raises
+and `a` catches through `b`, `c`'s call closes by its exceptional exit and
+`a` records the `Catch`.
+
 ## 5. Filter Chain Composition
 
 ### CLI
