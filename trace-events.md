@@ -104,28 +104,13 @@ The materialized container stores the value stream as its own seekable CTFS file
 
 ##### Forward Compatibility and Self-Delimiting Events
 
-Historically, value-stream events in `values.dat` (tags 0–9) were not self-delimiting. Each event kind had an ad-hoc field layout with no universal length header. Consequently, when a reader encountered a tag it did not know (such as tag 9 `Assignment` encountered by a pre-tag-9 binary), it could not determine the byte boundary of that event. Because a guess would mis-frame all subsequent events in the record, the reader had to refuse the entire record. In practice, this caused readers to drop all visible variable values (`StepValues`) for every step containing the new event (measured as 338 value lines silently lost on the 486-step HCR trace, Known-Test-Failures.md:984-993).
-
-To resolve this forward-compatibility hazard (HX-OQ-8):
-1. **Wire layout for forward-compatible events (tags ≥ 10):**
-   Every value-stream event with tag ≥ 10 is self-delimiting and carries a varint length prefix immediately following the tag byte:
+1. **Wire layout of tags ≥ 10.** Every value-stream event with tag ≥ 10 is self-delimiting: a varint length prefix follows the tag byte.
    ```
    [tag: u8 (≥ 10)][payload_len: varint][payload: payload_len bytes]
    ```
-2. **Reader specification:**
-   - When a reader encounters a known tag ≥ 10, it reads `payload_len` and decodes the event payload.
-   - When a reader encounters an **unknown tag ≥ 10**:
-     1. It reads `payload_len: varint`.
-     2. If `pos + payload_len > record_end`, it reports a truncation error.
-     3. Otherwise, it skips `payload_len` bytes (`pos += payload_len`).
-     4. It MUST emit a diagnostic warning naming the skipped tag and context (e.g. one-shot warning to stderr naming the tag and count skipped so as to remain loud without flooding logs).
-     5. It MUST continue decoding the remaining events in that step's record, thereby **preserving** the visible variable values (`StepValues` tag 0) and any other known events for that step.
-   - When a reader encounters an **unknown tag < 10**, it continues to refuse the record with an error, as tags < 10 do not carry the self-delimiting length prefix and cannot be skipped safely.
-3. **Rationale and cost trade-off:**
-   - **Skip vs. Refuse:** A container capability flag would force an old reader to REFUSE the entire trace, losing all inspection utility. A per-event length prefix allows old readers to SKIP unknown events while preserving known variable values at that step.
-   - **Cost:** Exactly 1 varint per event (typically 1 byte for payloads < 128 bytes) on tags ≥ 10.
-   - **Backward compatibility:** Existing tags 0–9 in existing containers remain completely valid and unchanged. No existing container needs to be rewritten.
-
+   A reader that knows the tag reads `payload_len` and decodes the payload; if `pos + payload_len > record_end` it reports a truncation error. Tags 0–9 carry no prefix; each fixes its own layout. The prefix costs one varint per event (one byte for payloads under 128 bytes).
+2. **An unknown tag refuses the trace.** A reader that meets an event tag it does not know, of any value, refuses the trace: it publishes nothing from it and reports that the recording requires a newer reader, naming the stream, the record and the tag. When the trace names the format version that produced it (the container header version, the `meta.dat` version), the report names it, so that a product built on the reader can name the CodeTracer version that reads the recording. A reader never skips an unknown event, because the events after it may depend on it, and a trace shown without them would be shown as if it were whole.
+3. **What CodeTracer shows.** Opening such a trace fails with "This recording needs a newer version of CodeTracer (version X or later)", X being the first release whose reader knows the format version the trace names, and without the parenthesis when the version is unknown.
 
 #### 3. Call Stream (`calls.dat`) — call tree records, one per function call
 
