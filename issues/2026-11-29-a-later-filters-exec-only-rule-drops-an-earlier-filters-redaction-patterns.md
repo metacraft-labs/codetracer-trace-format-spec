@@ -55,6 +55,29 @@ from an earlier filter can be relaxed by a later one only explicitly. Shared exp
 fixtures go with it. A filter chain whose builtin redacts a secret name must not stop redacting it
 because a later filter traces the same scope.
 
+## Decision and plan
+
+The owner decided on 2026-12-04 that value policies compose by appending, and that a later filter
+relaxes an earlier redaction only explicitly. `Trace-Filters.md` §4 "Evaluation order" now states the
+algorithm, including the `[scope]` defaults of later files and `"inherit"`. What remains is the
+implementation, in `codetracer_trace_filter`:
+
+1. `src/engine.rs` `Classifier::classify`: collect each matching rule's `value_patterns` ahead of the
+   earlier ones instead of `patterns = rule.value_patterns.clone();`, and drop the post-pass that
+   removes earlier sources' patterns when the composed default is `Drop` (an earlier pattern stays
+   until a later pattern matches the same value).
+2. `src/loader.rs` `RawScope`: `default_exec` and `default_value_action` become optional in a filter
+   after the first; the first filter must state both (an omitted or `"inherit"` default there is
+   refused, as `"inherit"` already is).
+3. Remove `should_panic` from
+   `expected_failure_a_later_exec_only_rule_keeps_an_earlier_redaction` (commit `977a7be`, on
+   `agents`), and add fixtures for: a later explicit `allow` pattern that relaxes the redaction; a later
+   `value_default` with no patterns; an omitted `[scope]` default in a later file.
+4. Check the Python recorder's own trace-filter module against §4, if it does not use this crate.
+
+The pattern list is built once per scope, so the per-value cost grows only by the extra patterns a
+scope collects (one selector test each, until the first match).
+
 ## Evidence
 
 The finding came from reading. An independent reader checked it and upheld it in part. The text
