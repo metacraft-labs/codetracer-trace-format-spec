@@ -1427,6 +1427,13 @@ rule with the attached reader added, not a second protocol.)
    last ends at the end of its Zstandard frame (in a compact container, at the end of the member),
    never at the data member's `Size`, because a writer may already have written part of the next
    chunk (§7, "Writer Protocol").
+   **Parallel streams publish their joint prefix.** `steps.dat` and `values.dat` are parallel:
+   record N of each belongs to step N ([internal-files.md](internal-files.md)). They seal at
+   different `chunk_size`s and a step that seals both publishes `steps.dat` first ("Block
+   placement" rule 5), so the readable steps are the first `min(S, V)`, where `S` and `V` are the
+   records the two indexes publish. A step at or past `V` is not yet readable: it is not a step
+   with an empty value record, and not damage. A refresh extends the readable steps as either
+   index grows.
 5. **Follow keyed members by their family's rules** (§7a;
    [ctfs-keyed-families.md](ctfs-keyed-families.md) §5), reading their in-place words as step 2
    reads entries, and a namespace through its root slots (§8, "Live and incremental publication").
