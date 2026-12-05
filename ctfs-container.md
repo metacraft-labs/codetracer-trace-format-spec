@@ -1692,15 +1692,19 @@ appends. A split-stream writer appends exactly as follows, and in no other order
    registered declaration path: at its registration when its path is registered, otherwise right
    after the record of the path that registers it, in id order.
 4. **`meta.dat`** is created and written at the recording's first record (anything other than an
-   interning registration).
+   interning registration). When it records filter provenance, the filter files follow it at once:
+   every record's bytes appended to `filters.dat`, then its end offset to `filters.off`, in record
+   order, with `filters.off`'s record-0 offset first (`internal-files.md` §"`filters.dat` /
+   `filters.off` — the filter files").
 5. **A chunk**: when a chunk seals, its bytes are appended to its `.dat`, then its index entry to its
    `.idx`. An exec record and its value record are appended when the step is complete, exec record
    first, so a step that seals both streams appends the `steps.dat` chunk and entry, then the
    `values.dat` chunk and entry. A call record is appended when it and every call with a lower key
    have returned; an I/O event record when it is registered; a span chunk seals at its record limit
    or at a flush (`internal-files.md` §"`spans.dat` / `spans.idx` / `spantype.ns`").
-6. **At close**, in this order: `meta.dat`, if no record was made; the remaining function records,
-   each registering its declaration path as in 3; the trailing partial chunks of `calls.dat`,
+6. **At close**, in this order: `meta.dat`, with the filter files as in 4, if no record was made;
+   the remaining function records, each registering its declaration path as in 3; the trailing
+   partial chunks of `calls.dat`,
    `steps.dat`, `values.dat` and `events.dat`, in that order, each followed by its index entry; the
    span stream's last chunk, then `spantype.ns`; `srcviews.dat` / `srcviews.off`; `step-map.ns`;
    `linehits.tc`; `corrmark.ns`.
