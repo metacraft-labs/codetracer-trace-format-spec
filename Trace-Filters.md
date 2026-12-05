@@ -273,10 +273,12 @@ This is the critical guidance every recorder implementation MUST follow.
 Filter resolution runs **once per unique scope** (the "classifier"). The
 host runtime already assigns every scope an identity — a code-object
 pointer, a file index, a script id, a contract address. The classifier
-runs at scope registration:
+runs at scope registration, on the scope's descriptor (§10): its file, its
+package and its qualified code object, as far as the recorder can name
+them:
 
 ```
-classify(scope_path) -> Tracked(PathId) | Skipped
+classify(scope) -> Tracked(PathId) | Skipped
 ```
 
 If the scope is `Tracked`, the recorder assigns it a real `PathId` and
@@ -306,6 +308,14 @@ Per-language slot examples (non-exhaustive):
 
 Where no native slot exists, the recorder SHOULD allocate one as part of
 its initialization rather than fall back to per-event hashing.
+
+**A decision is cached per code object where the chain has an `obj`
+rule.** An `obj` rule can give two functions of one file different
+decisions, so a recorder whose slot is per file or per script (the Nim VM
+and V8 rows above) caches per file only while the active chain holds no
+`obj` rule; otherwise it keeps a per-code-object slot, allocated as the
+previous paragraph says. A recorder that cannot name code objects treats
+an `obj` rule as §4 "Selector kinds" treats a tier-2 rule it cannot apply.
 
 A cached decision and its `PathId` belong to the recording session that
 produced them: its filter chain and its writer. A slot that can outlive
@@ -408,9 +418,10 @@ appear later in the composition order and so take precedence.
 
 ## 10. Library API Surface
 
-The cross-language CTFS library code (in
-`codetracer-trace-format-nim` and the corresponding `codetracer_trace_*`
-Rust crates if/when they re-enter the design space) SHOULD expose:
+The cross-language libraries (the Rust crate `codetracer_trace_filter` in
+`codetracer-trace-format`, and `codetracer-trace-format-nim`) SHOULD expose
+the operations below. The signatures are written in Nim for illustration;
+the semantics are what is specified.
 
 ```nim
 # Compile a list of TOML filter file paths (in composition order) into a
@@ -421,8 +432,18 @@ proc compileFilters*(paths: seq[string]): Result[Classifier, string]
 # as string constants.
 proc compileFiltersInline*(toml: string; sourceName: string): Result[Classifier, string]
 
-# Classify a single scope's path. Pure; no IO.
-proc classify*(c: Classifier; path: string): Decision
+# The scope a decision is asked for. `file` is the host runtime's path
+# for the scope; `package` (the recorder's `pkg` identity) and `obj` (the
+# fully-qualified code object) are given when the recorder can name them.
+# Without `package` the classifier may derive it from `file`; an `obj`
+# selector does not match a descriptor without `obj`.
+type ScopeDescriptor = object
+  file*: string
+  package*: Option[string]
+  obj*: Option[string]
+
+# Classify a single scope. Pure; no IO.
+proc classify*(c: Classifier; scope: ScopeDescriptor): Decision
 
 # The Decision discriminator. For Tier-2 recorders this carries the
 # composed value default and value patterns (§4 "Evaluation order");
@@ -439,12 +460,10 @@ type Decision = object
 proc classifyValue*(d: Decision; kind: ValueKind; name: string): ValueAction
 ```
 
-Nim signatures are the canonical reference because
-`codetracer-trace-format-nim` is the first implementation. Language ports
-follow the same shape with idiomatic types — Rust crates expose
-`compile_filters(paths: &[Path]) -> Result<Classifier, Error>`,
-`Classifier::classify(&self, path: &str) -> Decision`, etc., preserving
-the same semantics.
+Each library follows this shape with idiomatic types. The Rust crate
+names the descriptor `ScopeQuery` (`filename`, `module_hint`,
+`qualname`) and classifies with
+`Classifier::classify(&self, query: &ScopeQuery) -> ScopeResolution`.
 
 The library does NOT dictate caching strategy — that's per-recorder
 integration code, per § 6.
