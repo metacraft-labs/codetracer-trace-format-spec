@@ -803,7 +803,8 @@ Three members: a **header**, the **bucket member** (primary blocks) and the **ov
 | Offset | Size | Field |
 |---|---|---|
 | 0 | 2 | `count: u16`, at most 255 |
-| 2 | 6 | `0` |
+| 2 | 1 | `depth: u8`: the number of low bits of `hk` that every entry of the bucket shares with its number, set by the last split that created or divided the bucket (below); `0` for a bucket no split has touched |
+| 3 | 5 | `0` |
 | 8 | 8 | `next`: the next overflow block's number plus 1; `0` for none |
 | 16 + 16·i | 8 | `key[i]` |
 | 24 + 16·i | 8 | `ref[i]`: a record number |
@@ -812,22 +813,36 @@ Bucket `b`'s primary block is at `b * 4096` in the bucket member. Overflow block
 in the overflow member, numbered in allocation order. A block dropped before it was ever written
 still occupies its number, and is extended as zeros (`src/families/hash.rs:202-207`).
 
+The bucket member is sparse: an out-of-turn split creates bucket `b + 2^k`, which can lie beyond `nb`.
+A block of the bucket member that no split created is zeros, an empty bucket with depth `0`; no
+address reaches it until a split creates it. A bucket number `n > 0` has one parent, `n - 2^k` for
+`k` the position of `n`'s highest set bit, so two splits never create the same bucket.
+
 - **Hash key.** A writer draws `hash_key` at random, from the operating system's random source, when
   it creates the member, so a recorded program, which cannot know the key, cannot choose keys that
   fall into one bucket. A canonical repack writes `0` (§5.8.9), so that its output is a function of
   content; a repack runs offline, where G6 does not apply (P9).
-- **Address** (`src/families/hash.rs:86-93`): `hk = h(key ^ hash_key)`; `b = hk mod 2^L`; if
-  `b < p`, then `b = hk mod 2^(L+1)`.
+- **Address** (`src/families/hash.rs:86-93`): `hk = h(key ^ hash_key)`; `b = hk mod 2^L` and
+  `l = L`; if `b < p`, then `b = hk mod 2^(L+1)` and `l = L + 1`. Then follow the split depths: read
+  bucket `b`'s `depth` `d`; if `d > l`, find the lowest `k` in `[l, d)` at which bit `k` of `hk` is
+  set; if there is one, set `b = b + 2^k` and `l = k + 1`, and repeat from reading the new bucket's
+  `depth`; otherwise `b` is the address. When `d <= l`, `b` is the address. Each out-of-turn level
+  costs a lookup at most one more block read.
+- **Split of bucket `b` at bit `k`:** every entry of `b`'s chain with bit `k` of `hk` set moves to
+  bucket `b + 2^k`, whose block is new; trailing overflow blocks of `b` left empty are dropped, and
+  become dead. Both buckets' `depth` becomes `k + 1`.
 - **Insert** (`src/families/hash.rs:94-174`):
-  1. If appending the entry would lengthen `b`'s chain past `max_chain` blocks, split `b` before
-     appending, and compute the entry's address again.
+  1. If appending the entry would lengthen `b`'s chain past `max_chain` blocks, split `b` out of turn
+     before appending, at bit `k = max(l, depth)`, where `l` is the bit count the address ended at.
+     Then compute the entry's address again.
   2. Append the entry to the first block of `b`'s chain whose `count` is below 255. If there is none,
      allocate the next overflow block and link it from the chain's last block.
   3. Increment the key count. If it now exceeds `0.75 * nb * 255`, and step 1 split no bucket, split
-     bucket `p`:
-     - every entry of `p`'s chain with `hk mod 2^(L+1) = p + 2^L` moves to the new bucket
-       `p + 2^L`;
-     - trailing overflow blocks left empty are dropped, and become dead;
+     bucket `p` in turn:
+     - if `p`'s `depth` is above `L`, an out-of-turn split already created `p + 2^L`, and nothing
+       moves;
+     - otherwise split `p` at bit `L`: every entry with `hk mod 2^(L+1) = p + 2^L` moves to the new
+       bucket `p + 2^L`;
      - `p` increases by 1, and when it reaches `2^L`, `L` increases by 1 and `p` returns to 0.
 
      An insert whose step 1 split a bucket leaves this split to the next insert.
@@ -841,8 +856,12 @@ still occupies its number, and is extended as zeros (`src/families/hash.rs:202-2
     extended to its allocated blocks. Publish.
   - **Phase B.** The header. Publish.
   - **Phase C.** In pre-existing blocks: appended entries, then counts; removals by the hole fill; and
-    every `next` that changed. Publish.
-- **Lookup** (`src/families/hash.rs:242-269`): read the header, compute the address, and scan
+    every `next` that changed. An out-of-turn split stores the bucket's new `depth`, in word 0 with
+    its old `count`, before its hole fill: from then on a reader looking for a moved entry goes to the
+    new bucket, which phase A published, and one looking for a kept entry finds it in the old
+    bucket's `[0, count)`. Publish.
+- **Lookup** (`src/families/hash.rs:242-269`): read the header, compute the address (reading the
+  primary block of each bucket the split depths pass through), and scan
   `[0, count)` of the primary block and of every block its `next` chain reaches. Each candidate is
   confirmed against its record. A chain longer than the overflow member's block count is damage.
 - **Attached readers:** the header's five words, as one mirror slot, and each block's word 0 and
