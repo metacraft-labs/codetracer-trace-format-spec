@@ -2314,7 +2314,17 @@ HTTP range requests: block `b` = bytes `[b * BlockSize, (b+1) * BlockSize)`.
 
 ### Partial Trace Cache (.ctp)
 
-A `.ctp` file is a standard CTFS container holding only fetched blocks. Contains `presence.idx` (sorted array of remote block numbers) and `permanent.idx` (blocks not eligible for eviction). Blocks are fetched on demand and cached to disk, with an LRU RAM layer on top (default 256MB). Remote block numbers are stable, because no block ever moves (§1). Which cached blocks stay valid when the remote container is still being written, or is appended to after it closed, is §6, "What is mutated in place, and what a cache may keep".
+A `.ctp` file is a standard CTFS container holding only fetched blocks. Contains `blocks.dat`, `presence.idx` and `permanent.idx` (blocks not eligible for eviction).
+
+**Where a cached block lives.** The bytes of fetched blocks are the member `blocks.dat`, one
+`BlockSize` slot per cached block; slot `k` is bytes `[k * BlockSize, (k+1) * BlockSize)` of the
+member. `presence.idx` is an array of 16-byte entries `(remote_block: u64, slot: u64)`, little
+endian, sorted by `remote_block`, so a reader binary-searches it for a remote block number and
+reads that entry's slot. A fetched block is written to a slot first (a free slot, or a new one at
+the end of `blocks.dat`), and its entry is then inserted at its sorted position: an entry never
+names a slot whose bytes are not written. Eviction removes the entry first and only then makes
+its slot free for reuse. `permanent.idx` is a sorted array of the remote block numbers (`u64`)
+that eviction skips. Blocks are fetched on demand and cached to disk, with an LRU RAM layer on top (default 256MB). Remote block numbers are stable, because no block ever moves (§1). Which cached blocks stay valid when the remote container is still being written, or is appended to after it closed, is §6, "What is mutated in place, and what a cache may keep".
 
 A `.ctp` caches one remote container and is bound to it. It records the remote's `recording_id`
 (`internal-files.md`) and the validator the source gives for the container's bytes: an HTTP `ETag`,
