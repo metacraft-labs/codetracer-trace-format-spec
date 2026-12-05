@@ -1156,7 +1156,7 @@ to say where the evidence comes from.
 | In-place publication | the live coordination page; no sequence word on disk | — | — | owner, 2026-10-08 (§9) |
 | Free list root area | removed (`R = 0`) | — | — | 2026-10-08, under the owner's rule (§9) |
 | `memwrites.tc` lookups | exact address only: sparse exact (F3 live, F5 static) | — | — | owner, 2026-10-08 (§9) |
-| Budgets | pause ≤ 69 µs per operation in the recorder; copy-time rewrite ≤ 10% | — | — | owner, 2026-10-08 (§9) |
+| Budgets | pause ≤ 69 µs per operation in the recorder wherever each recorded thread's helper has a CPU; on a host with no spare core the bound is the inline fallback's, at most 33 chunk publications (DR-11); copy-time rewrite ≤ 10% | — | — | owner, 2026-10-08 (§9); condition 2026-12-03 |
 | OQ-5, byte reproducibility | not claimed while recording; a canonical form is produced on demand by a repack tool, at close or on export (§9; O-12) | — | MCR | owner, 2026-10-26 |
 
 A writer emits a keyed layout of §5.8 only for a family this table assigns to it. A producer adopts
@@ -1456,8 +1456,9 @@ Each item names its decision record. None blocks `CKF-4`. Each says what changes
   into exact queries, and the function models very efficient data breakpoints. `memwrites.tc` is
   sparse exact (F3 where it is built incrementally, F5 where it is built whole); no ordered structure is
   required for it.
-- **OQ-4, budgets: accepted.** The in-recorder pause budget is 69 µs per operation (§7.3, rule 2);
-  the copy-time rewrite overhead for an absolute-form reference is at most 10% (§7.3).
+- **OQ-4, budgets: accepted.** The in-recorder pause budget is 69 µs per operation (§7.3, rule 2)
+  wherever each recorded thread's helper has a CPU; on a host with no spare core the bound is the
+  inline fallback's, at most 33 chunk publications (DR-11). The copy-time rewrite overhead for an absolute-form reference is at most 10% (§7.3).
 
 ### OQ-5, decided by the owner (2026-10-26): not reproducible while recording; a canonical form on demand
 
