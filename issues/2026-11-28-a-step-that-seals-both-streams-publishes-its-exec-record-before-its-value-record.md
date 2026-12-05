@@ -81,3 +81,16 @@ Not yet confirmed. The behaviour lives in the reference writers and readers
 
 The comparison is exact (record counts). The tests belong with each library's streaming or
 kill tests. They are platform-independent.
+
+## 2026-12-05 — re-found, re-checked, and the reader rule is now specified
+
+A later pass over the same cluster re-found this finding ("Execution records become visible
+before their parallel value records"), and an independent checker upheld it at `1b21e57`
+(gap, medium).
+
+`ctfs-container.md` now decides the expectation (commit `78063a0`, §6 "Reader Protocol" step 4,
+"Parallel streams publish their joint prefix"): the readable steps are the first `min(S, V)`
+records the two indexes publish, and a step at or past `V` is not yet readable, neither an
+empty value record nor damage. Block placement is unchanged. This record now tracks the
+readers: the Nim and Rust readers and their live followers have to apply the joint prefix. The
+Confirmation stands, judged against that rule.
