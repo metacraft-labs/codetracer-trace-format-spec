@@ -51,6 +51,7 @@ carrying them is refused.
 | `linehits.tc` | a step's location address (`global_position_index`): the global line index in a line-only trace, a byte-offset position in a column-aware one; the keys are the addresses that were hit | exact | V2 (step-id list) | close-time, after `step-map.ns`, when enabled | F5, or F1 over the address space in a line-only trace | S2 (the `ctfs-container.md` §8a image) | F1 D2 over the global line index (line-only traces; one record per line, hit or not) against S1, S2, S3; decided by the measured fraction of addresses hit. A column-aware trace's address space is too sparse for F1 |
 | `corrmark.ns` | `XXH64` of a correlation key: sparse, uniform | exact, confirmed against the bucket | V2 (a bucket of 60-byte entries) | close-time, after `linehits.tc`, only when a marker or span coverage was declared (§"Correlation Index") | F5 | S2 (the §8a image) | S3 (a static hash) and S1; a replacement keeps the property that the image is a function of its entries |
 | `spantype.ns` | span type id: dense, writer-assigned | exact | V1 | close-time, after the span stream's last chunk | F1 (static) | a flat table (SPTY v1) | unchanged |
+| `pathhash.dat` | `paths.dat` id: dense, writer-assigned | exact | V1 (17 bytes) | live, append-only, with the path record | F1 | a Fixed-Size Record Table | unchanged |
 | `memreads.tc` | memory address | exact | V2 | no writer | F3 or F5 | specified only | — |
 
 ### The decision (2026-10-26): no member of a materialized trace changes format
@@ -460,6 +461,39 @@ record whose first byte happens to equal its own remaining length decodes
 cleanly under either extended layout, yielding a truncated path and a
 fabricated count with no error.
 
+#### `pathhash.dat` — source content hashes
+
+`pathhash.dat` records, for each `paths.dat` id, the content hash of the source file the
+recorder registered under that path. It is a Fixed-Size Record Table of 17-byte records, one
+per path id, in id order:
+
+```
+pathhash.dat record:
+  kind: u8          -- 0 = no hash, 1 = xxh3-128
+  hash: [u8; 16]    -- the XXH3-128 digest of the file's whole content,
+                       big-endian (the canonical byte order of XXH128_canonicalFromHash);
+                       all zero when kind = 0
+```
+
+* **A writer records the hash when it registers the path**, and appends the record with the
+  `paths.dat` record, so `pathhash.dat` always holds one record per path id. The hash is of the
+  bytes the program was run from: the content the recorder read or compiled when it can hash
+  that, otherwise the file at the path, read once at registration. A path whose content the
+  writer cannot read as a regular file (a pseudo-file, a path that no longer exists, a
+  directory) gets `kind = 0`. Every `paths.dat` record of a path version (§"`paths.dat` path
+  versions") is hashed on its own, so each version carries the hash of its own content.
+* **The hash is an identity proof, not a checksum of the trace.** It lets a reader that has no
+  copy of a source in the trace prove that a local file is the file that was recorded, the same
+  role `filemap.bin`'s `content_hash` has for a native recording (`codetracer-specs`
+  `spec/Trace-Files/CTFS-Binary-Format.md`). When and how a reader may use a local file is
+  specified by the reader (`codetracer-specs`
+  `spec/Testing/UI-CTFS-Schema6-Source-Materialization.md` § "Required behavior"); a source
+  whose record has `kind = 0`, or a trace without `pathhash.dat`, has no hash to match.
+* **The member is optional and outside the "all four or none" unit.** A reader finds it by
+  presence. A trace that interns no path has none. When it is present it MUST hold exactly as
+  many records as `paths.dat`; a reader refuses a trace whose counts differ rather than pair a
+  hash with the wrong path.
+
 ---
 
 ## Runtime Tracing (DB Traces)
@@ -491,6 +525,7 @@ A materialized trace `.ct` from runtime recorders (Python, Ruby, JavaScript, Bas
 | `spantype.ns` | Span-type index | Optional: span ids by span type |
 | `markers.dat` | Var-size record | Optional: interned correlation-marker labels |
 | `markers.off` | Offset index | Optional: marker label offset index |
+| `pathhash.dat` | Fixed-size record | Content hash of each source path (§"`pathhash.dat` — source content hashes") |
 | `corrmark.ns` | `NSB1` namespace | Optional: correlation index (§"Correlation Index (`corrmark.ns`)") |
 | `linehits.tc` | `NSB1` namespace | Optional: location address to step ids (§"Optional runtime members") |
 
