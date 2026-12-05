@@ -164,10 +164,10 @@ test alone no longer decides membership, and "which context is live at step N"
 becomes the load-bearing question.
 
 **On the memory-read path (§1.2) this is a non-problem.** At the landing moment,
-restored memory already reflects which context is running — either the recorder's
-own per-context bookkeeping or the VM's own current-coroutine pointer (also in the
-restored heap). The consumer reads the current context and its current crossing in
-O(1); interleaving never has to be untangled from the step ranges, because the
+restored memory already reflects which context is running, in the recorder's own
+per-context bookkeeping, which the VM updates through the crossing API at every yield
+and resume. The consumer reads the current context and its current crossing in O(1)
+and never reads a VM's own coroutine state, whose layout is the VM's; interleaving never has to be untangled from the step ranges, because the
 answer is not derived from the ranges.
 
 Two requirements make this sound, and both are per-crossing / per-yield — never
