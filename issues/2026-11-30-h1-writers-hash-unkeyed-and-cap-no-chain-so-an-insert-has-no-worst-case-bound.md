@@ -38,21 +38,23 @@ The Rust crates in `codetracer-trace-format` neither read nor write H1 today.
    member, stores it in `w4`, mirrors the header's five words in the page, and addresses every key as
    `h(key ^ hash_key)`, in inserts, splits and lookups. A reader does the same with the `w4` it reads.
 2. The canonical repack builds H1 with `hash_key` 0 (§5.8.9).
-3. An insert that would lengthen a chain past `max_chain` blocks splits that bucket before
-   appending, and then defers the load split, so no insert moves more than `max_chain` blocks.
+3. An insert that would lengthen a chain past `max_chain` blocks splits that bucket out of turn
+   before appending, and then defers the load split, so no insert moves more than `max_chain`
+   blocks. The split records the bucket's `depth` in byte 2 of its block, the address follows the
+   depths up from the linear-hashing address, an in-turn split of a bucket already split at bit `L`
+   moves nothing, and the depth is stored before the hole fill in seal phase C.
 4. `max_chain` takes the value §8.3 O-13's benchmark rerun records.
 
-## Not yet designed
+## Design of the out-of-turn split
 
-§5.8.4 step 1 splits bucket `b` out of turn, but linear hashing's address (`b = hk mod 2^L`, or
-`mod 2^(L+1)` below `p`) reaches a bucket's split image only once `p` has passed it. The format does
-not yet say how a reader finds the entries an out-of-turn split moved, or what an in-turn split of a
-bucket already split out of turn does. That choice is asked of the owner; until it is answered,
-items 1, 2 and 4 can land and item 3 cannot.
+Decided by the owner on 2026-12-03 and specified in §5.8.4: a per-bucket split depth in the bucket
+block's reserved bytes (the `depth` byte at offset 2), which the address follows up from the
+linear-hashing address, one block read per out-of-turn level. The bucket member becomes sparse.
+Every item above can now land.
 
 ## Plan
 
-1. Owner's answer on the out-of-turn split's addressing; the specification states it in §5.8.4.
+1. Done: the out-of-turn split's addressing is specified in §5.8.4 (owner, 2026-12-03).
 2. §8.3 O-13: the benchmark rerun with the keyed hash and the cap, which fixes `max_chain` and
    re-checks DR-6.
 3. `codetracer-trace-format-nim` `h1.nim`: the hash key (items 1 and 2), then the cap (item 3), with
@@ -68,7 +70,10 @@ The gap is shown by the code quoted above; no test captures it yet. The tests ow
   key succeeds through `h(key ^ w4)`. Control: a member built by the repack carries `w4 = 0`.
 - Keys chosen so that `splitmix64(key ^ 0)` shares its low 20 bits, inserted into a member whose
   `hash_key` the test fixes at 0: no insert moves more than `max_chain` blocks, measured by the
-  writer's moved-entry count per insert. Control: the same number of well-distributed keys.
+  writer's moved-entry count per insert, and a lookup of every inserted key succeeds, through
+  buckets beyond `nb`, both on the writer's in-memory table and after reopening the sealed member.
+  Control: the same number of well-distributed keys, where no bucket's `depth` exceeds its address
+  bits.
 
 The repository has no in-suite expected-failure marker for Nim tests, so these land with the
 implementation, or on a `provisional/h1-insert-bound` branch before it.
