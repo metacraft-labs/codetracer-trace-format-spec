@@ -1186,6 +1186,12 @@ fields mean for an MCR recording is specified in `codetracer-specs`.
 
 Notes:
 
+- `total_threads`, `total_events` and `total_checkpoints` are reserved: a
+  writer writes `0` and a reader ignores them. `meta.dat` is complete at
+  open (§"Extended flags"), before any of the three counts is known. The
+  counts of a recording are derived from its members (`codetracer-specs`
+  `spec/Trace-Files/CTFS-Binary-Format.md` §4.1). `start_time_unix_us` is
+  the wall-clock time at open.
 - `tick_source` / `atomic_mode` are stored as raw enum ordinals; the
   paired `tick_source_str` / `atomic_mode_str` strings carry the
   human-readable form for diagnostic surfaces.
