@@ -66,8 +66,11 @@ is only the recorder's own small fixtures. No MCR recording is included: those c
   is decoded again and checked against the positions it was built from before its size is
   counted; the decoder walks every non-position record by its layout and refuses an unknown tag.
 - **Step maps.** For each line-only recording, the map is the container's own `step-map.ns` where
-  there is one, and is otherwise built from the decoded steps. Every candidate layout is decoded and
-  compared list by list with the map it encodes.
+  it decodes as version 1, and is otherwise built from the decoded steps, each position record
+  keyed by its exec-record index. Every candidate layout is decoded and compared list by list with
+  the map it encodes. A container's own map is taken as written and not checked against the decoded
+  steps: the candidates are compared on the same lists, and their sizes and load times do not depend
+  on whether those lists' step ids are right.
 - **Timing.** Timing runs on an AMD Ryzen 9 5950X, shared with other work, so each figure is the best
   of seven rounds and decode speeds are the best of three full passes per (trace, rule).
   - *Natively:* C zstd 1.5.7 through `zstd` 0.13 (what the native readers use) and ruzstd 0.8.3.
