@@ -58,6 +58,22 @@ identify code objects declare that `obj` and `ret` selectors are unsupported, an
 rule the way §4 and §9 already treat a Tier-2 selector in a Tier-1-only recorder ("SHOULD emit a
 warning and skip the rule").
 
+## Decision and plan
+
+The owner decided on 2026-12-04 that the classifier takes a scope descriptor (file, package, qualified
+code object), as the Rust crate's `ScopeQuery` does, and that a decision is cached per code object
+where the chain has an `obj` rule. `Trace-Filters.md` §6 and §10 now say so; §10 no longer makes the
+Nim signatures canonical. What remains:
+
+1. codetracer-trace-format-nim `src/codetracer_trace_writer/path_filter.nim` (`origin/agents`
+   7dd7c013, line 871): `classify*(c: Classifier; path: string)` takes a `ScopeDescriptor` instead,
+   with `obj` rules matching only a descriptor that names the code object.
+2. The Nim VM tracer (codetracer-nim, TF-M4) caches in its per-`FileIndex` slot only while the chain
+   holds no `obj` rule, and keeps a per-proc slot otherwise.
+3. The Rust crate and the Python recorder already classify a `ScopeQuery` per code object; nothing to
+   change there.
+4. The conformance fixture in "Confirmation" below, run against both libraries.
+
 ## Evidence
 
 The contradiction is between three sections of one document and is shown by the comparison
