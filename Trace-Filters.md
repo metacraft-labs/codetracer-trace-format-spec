@@ -98,8 +98,8 @@ description = "Skip stdlib, redact password-shaped variables"
 labels = ["builtin", "example"]
 
 [scope]
-default_exec = "trace"          # one of: "trace" | "skip"
-default_value_action = "allow"  # one of: "allow" | "redact" | "drop"
+default_exec = "trace"          # one of: "trace" | "skip" | "inherit"
+default_value_action = "allow"  # one of: "allow" | "redact" | "drop" | "inherit"
 
 [[scope.rules]]
 selector = "file:glob:**/lib/std/**"
@@ -178,17 +178,51 @@ are not escaped; parsing stops after two separators.
 
 ### Evaluation order
 
-1. Initialize execution policy to `scope.default_exec`.
-2. Walk `[[scope.rules]]` top to bottom. Each rule whose selector matches
-   the current scope updates the execution policy. Later matching rules
-   override earlier decisions (no rewind, no backtracking).
-3. If the final execution policy is `skip`, suppress all events from this
+The filters of a chain (§5) compose into one scope policy. An omitted key
+keeps what earlier filters and rules set; nothing an earlier rule set is
+removed except by a key or pattern that states its replacement.
+
+1. **Defaults.** The first filter of the chain states `default_exec` and
+   `default_value_action`; a chain whose first filter omits either, or
+   writes `"inherit"`, is refused at startup. A later filter that states a
+   default replaces it; one that omits it or writes `"inherit"` keeps the
+   value composed so far.
+2. **One rule list.** The chain's `[[scope.rules]]` form one list: the
+   filters in composition order, each filter's rules in source order.
+3. **Rules.** Initialize the execution policy and the value default from
+   the composed defaults, and the scope's value patterns to empty. Walk
+   the list top to bottom. For each rule whose selector matches the
+   scope, with no rewind and no backtracking:
+   - an `exec` it states replaces the execution policy; an omitted `exec`,
+     or `"inherit"`, keeps it;
+   - a `value_default` it states replaces the value default; an omitted
+     one, or `"inherit"`, keeps it;
+   - its `[[value_patterns]]` are placed ahead of the patterns already
+     collected, in their source order. A rule without value patterns
+     adds none and removes none.
+4. If the final execution policy is `skip`, suppress all events from this
    scope. Stop.
-4. For Tier-2 recorders, when serializing a value inside a recorded scope:
-   start from `scope.default_value_action`, overridden by the matched
-   scope-rule's `value_default` if present. Then walk the scope-rule's
-   `[[value_patterns]]` top to bottom; the first pattern whose selector
-   matches the variable wins and short-circuits further evaluation.
+5. For Tier-2 recorders, when serializing a value inside a traced scope:
+   walk the scope's value patterns in order (the last matching rule's
+   first); the first pattern whose selector matches the value decides its
+   action. When none matches, the value default decides.
+
+**Relaxing a redaction is explicit.** A pattern collected from an earlier
+rule stays in force until a pattern of a later rule matches the same value
+first. A later filter therefore relaxes an earlier `redact` or `drop` only
+with a pattern that names the value and states the weaker action; a later
+`exec`, `value_default` or `[scope]` default never reaches a value an
+earlier pattern matches.
+
+Example: the builtin default holds a rule for `pkg:app.auth` with the
+pattern `arg:literal:password` → `redact`; the project filter holds a rule
+for the same scope with `exec = "trace"` and no patterns. `password` in
+`app.auth` is redacted. Only a project pattern such as
+`arg:literal:password` → `allow` makes it verbatim.
+
+The composition runs once per scope, in the classifier (§6): the pattern
+list is built once and cached with the decision, so a value costs at most
+one selector test per collected pattern until the first match.
 
 ## 5. Filter Chain Composition
 
@@ -226,7 +260,9 @@ runs.
 3. Environment-variable filters, in `::`-separated order.
 4. Command-line `--trace-filter:` arguments, in left-to-right order.
 
-Within each loaded filter, rules are evaluated in source order.
+Within each loaded filter, rules are evaluated in source order. How the
+filters' defaults, rules and value patterns combine is §4 "Evaluation
+order".
 
 ## 6. Hot-Path Performance Requirement
 
@@ -389,8 +425,8 @@ proc compileFiltersInline*(toml: string; sourceName: string): Result[Classifier,
 proc classify*(c: Classifier; path: string): Decision
 
 # The Decision discriminator. For Tier-2 recorders this carries the
-# matched scope rule's value-default and value patterns; for Tier-1-only
-# recorders, only the exec field is consulted.
+# composed value default and value patterns (§4 "Evaluation order");
+# for Tier-1-only recorders, only the exec field is consulted.
 type Decision = object
   exec*: ExecAction          # tEmit, tSkip
   valueDefault*: ValueAction # tAllow, tRedact, tDrop
