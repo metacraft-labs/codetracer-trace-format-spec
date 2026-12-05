@@ -1,4 +1,4 @@
-# Trace Filters — Cross-Language Recording Scope Control
+# Materialized-Trace Filters — Cross-Language Recording Scope Control
 
 > **Spec status:** Draft 2026-05-14. This document is the canonical
 > wire-format-adjacent spec for trace filters. The design discussion
@@ -7,11 +7,24 @@
 > § 3a. This document is the source of truth for the schema and the
 > hot-path contract.
 
+**Trace filters apply only to materialized traces.** A materialized trace is
+written by a recorder that emits execution events and values from a target
+language runtime into the CTFS trace streams. It works even when the
+recorder did not record the whole program: a reader shows what the trace
+holds, and a scope or a value left out of it is simply absent. So a filter
+can omit detail anywhere, and the trace stays usable.
+
+A memory recording (MCR, rr, TTD) is not filtered. It is replayed from the
+whole address space of the recorded process, so it is only usable when
+nothing is left out of it, and every value the process held, a password
+included, is in the recording. Such a recording is as sensitive as the
+memory it captured.
+
 ## 1. Purpose
 
-CodeTracer recorders capture execution events from a target language runtime
-and serialize them into the CTFS trace format. Two operational realities make
-"capture everything" the wrong default:
+The recorders that write materialized traces capture execution events from a
+target language runtime and serialize them into the CTFS trace format. Two
+operational realities make "capture everything" the wrong default:
 
 1. **Stdlib + framework noise dominates the trace.** A trivial program
    (`let x = 1 + 2; echo x` under the Nim VM tracer; `print("hi")` under
@@ -48,15 +61,18 @@ performance guidance every recorder must follow.
 - Cross-language guidance on the hot-path cost: how each recorder MUST
   integrate the filter classifier with its host runtime's per-code-object
   identity to avoid hash-table lookups during emission.
-- Filter provenance recording in trace metadata so post-trace tooling can
-  audit which filters were applied.
+- Filter provenance recording in trace metadata, and the bytes of each
+  active filter file stored in the trace, so post-trace tooling can audit
+  which filters were applied from the trace alone (§7).
 
 ### Out of scope (explicit non-goals)
 
-- The wire format itself does not encode filter rules. Filters are a
-  recorder-side configuration concern; the trace records the _result_ of
-  filtering (events that survived) plus _provenance_ (which filter files
-  were active) but not the rules.
+- Native memory recorders (MCR, rr, TTD) and their recordings. Filters apply
+  to materialized traces only (the opening of this document).
+- Encoding filter rules in the event streams. Filters are a recorder-side
+  configuration concern; the trace records the _result_ of filtering (events
+  that survived), the _provenance_ of each active filter file and its bytes;
+  the event streams do not encode rules.
 - Live policy reconfiguration. Filters are bound at recorder startup and
   remain fixed for the duration of the recording session.
 - Cross-recorder selector portability. A `pkg:` selector means "Python
@@ -381,6 +397,12 @@ benchmark cases for their representative rulesets.
 The trace's metadata block MUST record which filter files were active for
 the recording session, in their composition order, so post-trace tooling
 can audit what was filtered.
+
+The recorder also stores each active filter file's bytes, unchanged, in the
+trace, in the same order: record `i` of the `filters.dat` / `filters.off`
+table holds the bytes of provenance entry `i` ([internal-files.md](internal-files.md)
+§ "`filters.dat` / `filters.off` — the filter files"). Tooling audits a trace
+from those records, and checks each against its entry's `sha256`.
 
 Recommended metadata shape (under the existing metadata stream):
 

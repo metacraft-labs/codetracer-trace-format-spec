@@ -28,7 +28,7 @@ mechanisms specified here.
 | [seekable-zstd.md](seekable-zstd.md) | Zstd seekable compression format as used by CodeTracer |
 | [internal-files.md](internal-files.md) | Conventions for files stored inside a CTFS container by the materialized-trace recorders, and the member catalogue (which family each member belongs to) |
 | [recorded-entry-identity.md](recorded-entry-identity.md) | Optional checked program-entry call identity; legacy entry selection stays unchanged when absent |
-| [Trace-Filters.md](Trace-Filters.md) | Cross-language trace filter contract: schema, hot-path requirement, provenance |
+| [Materialized-Trace-Filters.md](Materialized-Trace-Filters.md) | Cross-language filter contract for materialized traces: scope (memory recordings are not filtered), schema, hot-path requirement, provenance and the stored filter files |
 | [conformance-testing.md](conformance-testing.md) | How to test an implementation, and how such tests fail to fail — written from the defects that got through |
 | [measurements/2026-10-format-efficiency.md](measurements/2026-10-format-efficiency.md) | The measurements behind the 2026-10 revision: step encoding, `step-map.ns`, `meta.dat`'s path list, small and empty members, `events.dat` kinds |
 
