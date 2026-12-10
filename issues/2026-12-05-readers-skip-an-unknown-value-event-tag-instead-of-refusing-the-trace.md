@@ -47,7 +47,8 @@ format version. Item 3: CodeTracer says "This recording needs a newer version of
    (member, record index, tag, container and `meta.dat` versions). Replace the reader-level skip test
    by one that asserts the error, with a control trace holding only known tags that reads.
    **Done** in codetracer-trace-format `71c002b` (landed on `agents` at `9249185`): the error type is
-   `UnknownValueEventTag`, returned as text by `load_trace_events`, `read_trace_from_split_streams`
+   `UnknownValueEventTag` (crate-private since `29e6404`: the read functions return text errors, so a
+   public type no caller can obtain was removed from the API), returned as text by `load_trace_events`, `read_trace_from_split_streams`
    and `read_trace_with_details`. A windowed read (`read_window`, `seek_events_in_ctfs`) refuses only
    when its window covers the record with the unknown tag. Not yet done: the C FFI value readers
    must refuse the same trace with the same error (see Observed).
