@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| Status | open |
+| Status | in-progress; the Rust split-stream reader refuses (codetracer-trace-format @ 9249185, `agents`); the C FFI, Nim, conformance and CodeTracer steps are pending |
 | Recorded | 2026-12-05 |
 | Observed in | codetracer-trace-format @ 96aa11c (`origin/agents`); codetracer-trace-format-nim @ 7dd7c013 (`origin/agents`) |
 | Area | `trace-events.md` §"Forward Compatibility and Self-Delimiting Events"; `rust-checked-finalized-reader-seam.md` §"Finalized completeness and fields" |
@@ -33,6 +33,10 @@ format version. Item 3: CodeTracer says "This recording needs a newer version of
   `forward_compat_chunk_records_decode_unknown_tags`. The codec-level round trip
   `value_stream.rs` `forward_compat_unknown_tag_roundtrip_and_truncation` can stay: it tests framing,
   not acceptance.
+- C FFI: `codetracer_trace_writer_ffi/src/reader.rs` `step_values` (behind `ct_reader_values`,
+  `ct_reader_step_value_count`, `ct_reader_step_value`) keeps only `StepValues` events and drops
+  every other event, `Unknown` included, so a trace the Rust reader refuses still yields values over
+  the C ABI (observed at codetracer-trace-format @ 9249185).
 - The product: the CodeTracer open-trace path (db-backend, `ct-print`'s `valuesForStep`) shows a
   trace whose decode reported skipped events, and has no "needs a newer version of CodeTracer"
   message.
@@ -42,6 +46,11 @@ format version. Item 3: CodeTracer says "This recording needs a newer version of
 1. Rust reader: an unknown value-event tag of any value fails the finalized read with a named error
    (member, record index, tag, container and `meta.dat` versions). Replace the reader-level skip test
    by one that asserts the error, with a control trace holding only known tags that reads.
+   **Done** in codetracer-trace-format `71c002b` (landed on `agents` at `9249185`): the error type is
+   `UnknownValueEventTag`, returned as text by `load_trace_events`, `read_trace_from_split_streams`
+   and `read_trace_with_details`. A windowed read (`read_window`, `seek_events_in_ctfs`) refuses only
+   when its window covers the record with the unknown tag. Not yet done: the C FFI value readers
+   must refuse the same trace with the same error (see Observed).
 2. Nim reader: the same, with the same fixture.
 3. Conformance: a cross-read fixture carrying an unknown tag >= 10, refused by both readers.
 4. CodeTracer: map the reader's error to the message of item 3, naming the first release whose
@@ -49,7 +58,9 @@ format version. Item 3: CodeTracer says "This recording needs a newer version of
 
 ## Confirmation
 
-No test yet. The cheapest strict test: in `codetracer_trace_reader/tests/value_stream_tests.rs`, build
-a `values.dat` chunk with a tag-42 event between two known events, read it through the finalized
-entry point, and assert a named error; control: the same chunk without the tag-42 event reads. It was
-not added in this change because it needs a build of the reader crate.
+Plan item 1: codetracer-trace-format `codetracer_trace_reader/tests/value_stream_tests.rs`
+`an_unknown_value_event_tag_refuses_the_trace` plants a tag-42 event between two known events of a
+Rust-written trace and asserts the refusal, naming each required item, through all three finalized
+entry points. It failed with the skip and passes at `9249185`. The control,
+`a_trace_with_known_value_event_tags_only_still_reads`, re-encodes the same trace with known tags only
+and reads it back unchanged. The C FFI part of item 1 and items 2 to 4 have no test yet.
