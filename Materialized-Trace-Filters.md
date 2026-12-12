@@ -222,6 +222,19 @@ removed except by a key or pattern that states its replacement.
    walk the scope's value patterns in order (the last matching rule's
    first); the first pattern whose selector matches the value decides its
    action. When none matches, the value default decides.
+6. **A scope whose package is unknown fails closed.** When the recorder
+   names no package for a scope and none is derived from its file (§10),
+   a `pkg` rule cannot be tested against it. Such a rule does not take
+   part in step 3: it changes neither the execution policy nor the value
+   default nor the collected patterns. For Tier-2 recorders, its value
+   settings still apply to the scope's values, and only ever make them
+   stricter. A value's action is the strictest (`allow` < `redact` <
+   `drop`) of the action step 5 gives and, for each such rule, the action
+   of its first value pattern that matches the value, or else its
+   `value_default` when it states one. The scope's default action, for a
+   value no pattern matches, is likewise the strictest of the composed
+   value default and those rules' `value_default`s. The decision reports
+   that the package was unknown.
 
 **Relaxing a redaction is explicit.** A pattern collected from an earlier
 rule stays in force until a pattern of a later rule matches the same value
@@ -238,7 +251,9 @@ for the same scope with `exec = "trace"` and no patterns. `password` in
 
 The composition runs once per scope, in the classifier (§6): the pattern
 list is built once and cached with the decision, so a value costs at most
-one selector test per collected pattern until the first match.
+one selector test per collected pattern until the first match. A scope whose
+package is unknown (step 6) also tests the patterns of each rule step 6
+applies, until an action is `drop`.
 
 ### Skipped scopes in the call tree
 
@@ -487,8 +502,10 @@ proc compileFiltersInline*(toml: string; sourceName: string): Result[Classifier,
 # The scope a decision is asked for. `file` is the host runtime's path
 # for the scope; `package` (the recorder's `pkg` identity) and `obj` (the
 # fully-qualified code object) are given when the recorder can name them.
-# Without `package` the classifier may derive it from `file`; an `obj`
-# selector does not match a descriptor without `obj`.
+# Without `package` the classifier may derive it from `file`; when it
+# cannot, the scope's package is unknown and its `pkg` rules apply as §4
+# "Evaluation order" step 6 says. An `obj` selector does not match a
+# descriptor without `obj`.
 type ScopeDescriptor = object
   file*: string
   package*: Option[string]
@@ -500,16 +517,36 @@ proc classify*(c: Classifier; scope: ScopeDescriptor): Decision
 # The Decision discriminator. For Tier-2 recorders this carries the
 # composed value default and value patterns (§4 "Evaluation order");
 # for Tier-1-only recorders, only the exec field is consulted.
+#
+# `packageUnknown` is §4 "Evaluation order" step 6: the scope's package is
+# unknown, and `unresolvedRules` holds the value settings (`valueDefault`,
+# when stated, and `valuePatterns`) of every `pkg` rule that could not be
+# tested against it. `valueDefault` and `valuePatterns` are the scope's own
+# composition (steps 3 and 5) and do not include them.
+type UnresolvedRuleValues = object
+  valueDefault*: Option[ValueAction]
+  valuePatterns*: seq[CompiledValuePattern]
+
 type Decision = object
   exec*: ExecAction          # tEmit, tSkip
   valueDefault*: ValueAction # tAllow, tRedact, tDrop
   valuePatterns*: seq[CompiledValuePattern]
+  packageUnknown*: bool
+  unresolvedRules*: seq[UnresolvedRuleValues]
   matchedRuleSource*: string # for debugging
 
 # Tier-2 only: classify a variable value given its name, kind, and the
 # Decision from the enclosing scope. The recorder calls this per-variable
-# during event serialization.
+# during event serialization. The result includes step 6: the strictest of
+# the scope's own decision and each of `unresolvedRules`. A recorder decides
+# every value through it (or through the library's equivalent), never from
+# `valueDefault` and `valuePatterns` alone.
 proc classifyValue*(d: Decision; kind: ValueKind; name: string): ValueAction
+
+# Tier-2 only: the action for a value no pattern matches, including step 6:
+# the strictest of `valueDefault` and each of `unresolvedRules`'
+# `valueDefault`.
+proc defaultValueAction*(d: Decision): ValueAction
 ```
 
 Each library follows this shape with idiomatic types. The Rust crate
