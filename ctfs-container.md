@@ -1635,7 +1635,8 @@ presence + `FileEntry.Size`, exactly as it follows live progress.
 
 A writer that writes a container to a file (not one that builds it in memory) MUST keep the file
 readable while it records, so that a recording whose process dies -- killed, crashed, out of
-memory -- leaves a container a reader opens and reads up to the last chunk it completed.
+memory -- leaves a container a reader opens and reads up to the last chunk it published, and
+publishes every chunk within its publication window of the chunk's seal (rule 6).
 Concretely:
 
 1. **At open** -- at the latest, before the recording's first record -- the writer writes the whole
@@ -1644,7 +1645,7 @@ Concretely:
    (`flags_ext`)"). A keyed member is created, with its header if its realization has one (§7a), no
    later than its first record.
 2. **When a chunk of a Chunked Compressed Table seals** (§7: it reaches `chunk_size` records), the
-   writer writes, before the append that sealed it returns: the chunk's bytes to their data blocks,
+   writer writes, within its publication window of the seal (rule 6): the chunk's bytes to their data blocks,
    every mapping slot or block that changed, the chunk's offset in the companion `.idx`, every
    interning record registered so far (appended when it was registered: "Block placement" below) (`paths`, `funcs`, `types`, `varnames`, `markers` and their
    offset tables -- so that whatever the chunk refers to is readable), and then the root entries (`Size`,
@@ -1665,9 +1666,26 @@ Concretely:
 5. **"Written" means handed to the operating system** (`write`/`pwrite`): it survives the death of
    the process, not the loss of power. A writer need not `fsync`, at a seal or at close; a caller
    that wants power-loss durability syncs the file itself.
+6. **The publication window.** A writer MAY hold sealed chunks and publish them together, as one
+   batch, provided every chunk is published (rule 2) no later than `W` after it sealed, and at close.
+   A batch keeps rule 2's order for every chunk in it: all of their data, mapping and index bytes
+   before any root entry or record that publishes them. So the file is readable at every
+   publication, and a reader of the file trails the writer by at most `W` plus the chunks still
+   unsealed. A writer that publishes before the append returns has `W = 0`. A writer's `W` is a
+   property of the writer, stated where the writer is specified; a writer that dies loses at most
+   the chunks it sealed in its last `W`, in addition to rule 3's unsealed records.
+
+   *Why.* Every publication costs a fixed set of write calls -- the data run, then one call per
+   changed entry -- whatever it carries, so publishing chunk by chunk costs a busy writer more in
+   write calls than in data. Measured 2026-12-11 in the MCR recorder (`ct-mcr record`, which
+   compresses chunks on helper threads and writes them on its drain thread), a one-thread program
+   recording 3M atomics, one binary, three rotated rounds: publishing at every opportunity, the
+   recorder used 1,142 ns of CPU per recorded atomic; with `W` = 10 ms, 1,005 ns, and 689 `pwrite`
+   calls per million atomics instead of 12,030. A reader that needs fresher data than the file
+   reads it from the writer's live state, not from the file (§6, "In-Place Record Publication").
 
 A writer MAY write more often than this -- the Nim writer historically wrote every append through
--- but not less: the Rust writer kept every split stream in memory until `finish`, so a recording
+-- but not less, and not later than its window: the Rust writer kept every split stream in memory until `finish`, so a recording
 whose process died left nothing at all.
 
 **Cost (measured, `measurements/2026-10-format-efficiency.md` §"Durability").** Replaying the 1,042
