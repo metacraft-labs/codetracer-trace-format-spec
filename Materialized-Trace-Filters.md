@@ -224,8 +224,14 @@ removed except by a key or pattern that states its replacement.
    action. When none matches, the value default decides.
 6. **A scope whose package is unknown fails closed.** When the recorder
    names no package for a scope and none is derived from its file (§10),
-   a `pkg` rule cannot be tested against it. Such a rule does not take
-   part in step 3: it changes neither the execution policy nor the value
+   a `pkg` rule cannot be tested against it. Nor can an `obj` rule that
+   does not match the scope's code object as named without a package (the
+   bare qualified name in its file), since it may be written for the name
+   with the package. Whether a `glob` or `regex` pattern needs the package
+   cannot be decided in general, so every such non-matching `obj` rule
+   counts: deliberately conservative, a scope with no package is redacted
+   at least as strictly as any of these rules would redact it. Such a rule
+   does not take part in step 3: it changes neither the execution policy nor the value
    default nor the collected patterns. For Tier-2 recorders, its value
    settings still apply to the scope's values, and only ever make them
    stricter. A value's action is the strictest (`allow` < `redact` <
@@ -520,8 +526,9 @@ proc classify*(c: Classifier; scope: ScopeDescriptor): Decision
 #
 # `packageUnknown` is §4 "Evaluation order" step 6: the scope's package is
 # unknown, and `unresolvedRules` holds the value settings (`valueDefault`,
-# when stated, and `valuePatterns`) of every `pkg` rule that could not be
-# tested against it. `valueDefault` and `valuePatterns` are the scope's own
+# when stated, and `valuePatterns`) of every rule that could not be tested
+# against it: its `pkg` rules, and its `obj` rules that do not match its
+# object as named without a package. `valueDefault` and `valuePatterns` are the scope's own
 # composition (steps 3 and 5) and do not include them.
 type UnresolvedRuleValues = object
   valueDefault*: Option[ValueAction]
