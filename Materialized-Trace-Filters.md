@@ -211,8 +211,10 @@ removed except by a key or pattern that states its replacement.
    scope, with no rewind and no backtracking:
    - an `exec` it states replaces the execution policy; an omitted `exec`,
      or `"inherit"`, keeps it;
-   - a `value_default` it states replaces the value default; an omitted
-     one, or `"inherit"`, keeps it;
+   - a `value_default` it states replaces the value default, except that
+     a `[scope]` default stated by a later filter still applies ("A
+     default only tightens", below); an omitted one, or `"inherit"`, keeps
+     it;
    - its `[[value_patterns]]` are placed ahead of the patterns already
      collected, in their source order. A rule without value patterns
      adds none and removes none.
@@ -221,7 +223,9 @@ removed except by a key or pattern that states its replacement.
 5. For Tier-2 recorders, when serializing a value inside a traced scope:
    walk the scope's value patterns in order (the last matching rule's
    first); the first pattern whose selector matches the value decides its
-   action. When none matches, the value default decides.
+   action, which the value default makes stricter when a later filter
+   than the pattern's stated it ("A default only tightens", below). When
+   none matches, the value default decides.
 6. **A scope whose package is unknown fails closed.** When the recorder
    names no package for a scope and none is derived from its file (§10),
    a `pkg` rule cannot be tested against it. Nor can an `obj` rule that
@@ -251,14 +255,63 @@ removed except by a key or pattern that states its replacement.
 rule stays in force until a pattern of a later rule matches the same value
 first. A later filter therefore relaxes an earlier `redact` or `drop` only
 with a pattern that names the value and states the weaker action; a later
-`exec`, `value_default` or `[scope]` default never reaches a value an
+`exec`, `value_default` or `[scope]` default never relaxes a value an
 earlier pattern matches.
+
+**A default only tightens.** *(Proposed 2026-12-14, SEC-824.)* The filters
+of a chain are not equally trusted: a project filter ships with the code
+being recorded, while an environment or command-line filter is the user's
+own (§5). A later filter's value default therefore never relaxes an
+earlier filter's pattern, and an earlier rule's `value_default` never
+relaxes a later filter's `[scope]` default:
+
+- The value default is the one step 3 leaves in force. When that is a
+  rule's `value_default` and the `[scope]` default composed in step 1 was
+  stated by a later filter than that rule's, the value default is the
+  stricter (`allow` < `redact` < `drop`) of the two. A rule of the filter
+  that stated the `[scope]` default, or of a later filter, replaces it as
+  step 3 says, so within one filter a rule may relax that filter's own
+  `[scope]` default for the scopes it matches.
+- A value that a pattern decides is made stricter by each setting of that
+  value default stated by a later filter than the pattern's: the
+  `value_default` or `[scope]` default step 3 leaves in force, and the
+  `[scope]` default the first bullet adds to it. The value's action is the
+  strictest of the pattern's action and those settings. A setting stated
+  by the pattern's own filter, or by an earlier one, does not change it.
+
+So a later filter's default tightens an earlier filter's pattern or rule
+default and never relaxes it; only a later pattern that names a value
+relaxes an earlier one.
 
 Example: the builtin default holds a rule for `pkg:app.auth` with the
 pattern `arg:literal:password` → `redact`; the project filter holds a rule
 for the same scope with `exec = "trace"` and no patterns. `password` in
 `app.auth` is redacted. Only a project pattern such as
 `arg:literal:password` → `allow` makes it verbatim.
+
+Example: the project filter holds a rule for `pkg:app.auth` with the
+pattern `arg:literal:user_id` → `allow`; a command-line filter states
+`default_value_action = "drop"` in its `[scope]`. `user_id` in `app.auth`
+is dropped, and so is every other value of that scope: with the builtin
+default's pattern `arg:literal:password` → `redact`, `password` is dropped
+too. Had the command-line filter stated `allow` instead, `user_id` would be
+recorded and `password` would stay redacted. Only a pattern of the
+command-line filter itself, such as `arg:literal:user_id` → `allow`,
+records `user_id` under its `drop` default.
+
+Example: the project filter holds a rule for `pkg:glob:*` with
+`value_default = "allow"`; a command-line filter states
+`default_value_action = "drop"` in its `[scope]`. A value no pattern names
+is dropped. A rule of the command-line filter with `value_default =
+"allow"` would allow it.
+
+Example: the builtin default holds the pattern `arg:literal:password` →
+`redact` for every package; a command-line filter states
+`default_value_action = "drop"` in its `[scope]` and a rule for
+`pkg:app.auth` with `value_default = "allow"`. In `app.auth`, `password`
+stays redacted and a value no pattern names is recorded: the filter's own
+rule replaces its `[scope]` default there, and the builtin's pattern
+stands. In any other package, both are dropped.
 
 The composition runs once per scope, in the classifier (§6): the pattern
 list is built once and cached with the decision, so a value costs at most
@@ -529,6 +582,13 @@ proc classify*(c: Classifier; scope: ScopeDescriptor): Decision
 # composed value default and value patterns (§4 "Evaluation order");
 # for Tier-1-only recorders, only the exec field is consulted.
 #
+# `valueDefaults` holds the value defaults that composed `valueDefault`
+# (the one step 3 left in force and, when a later filter stated it, the
+# `[scope]` default of step 1), each with the position in the chain (§5)
+# of the filter that stated it; each value pattern carries the position of
+# its own filter. `classifyValue` needs both for §4 "A default only
+# tightens" (Proposed, SEC-824).
+#
 # `packageUnknown` is §4 "Evaluation order" step 6: the scope's package is
 # unknown, and `unresolvedRules` holds the value settings (`valueDefault`,
 # when stated, and `valuePatterns`) of every rule that could not be tested
@@ -542,6 +602,7 @@ type UnresolvedRuleValues = object
 type Decision = object
   exec*: ExecAction          # tEmit, tSkip
   valueDefault*: ValueAction # tAllow, tRedact, tDrop
+  valueDefaults*: seq[(int, ValueAction)] # (filter position, action)
   valuePatterns*: seq[CompiledValuePattern]
   packageUnknown*: bool
   unresolvedRules*: seq[UnresolvedRuleValues]
@@ -549,7 +610,8 @@ type Decision = object
 
 # Tier-2 only: classify a variable value given its name, kind, and the
 # Decision from the enclosing scope. The recorder calls this per-variable
-# during event serialization. The result includes step 6: the strictest of
+# during event serialization. The result applies §4 "A default only
+# tightens" to the deciding pattern, and includes step 6: the strictest of
 # the scope's own decision and each of `unresolvedRules`. A recorder decides
 # every value through it (or through the library's equivalent), never from
 # `valueDefault` and `valuePatterns` alone.
