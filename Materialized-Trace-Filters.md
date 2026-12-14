@@ -239,7 +239,12 @@ removed except by a key or pattern that states its replacement.
    of its first value pattern that matches the value, or else its
    `value_default` when it states one. The scope's default action, for a
    value no pattern matches, is likewise the strictest of the composed
-   value default and those rules' `value_default`s. The decision reports
+   value default and those rules' `value_default`s. A return value is
+   named after its code object, which without a package is its bare
+   qualified name, so a `ret` pattern that does not match that name may be
+   written for the name with the package: for a return value, the action
+   of every such `ret` pattern, the scope's own and those of the rules
+   above, also takes part in the strictest choice. The decision reports
    that the package was unknown.
 
 **Relaxing a redaction is explicit.** A pattern collected from an earlier
