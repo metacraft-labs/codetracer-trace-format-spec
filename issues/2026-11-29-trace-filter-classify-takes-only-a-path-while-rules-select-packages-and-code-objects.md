@@ -103,7 +103,8 @@ $ git -C codetracer-trace-format show 8794892:codetracer_trace_filter/src/engine
 ## Related
 
 - `2026-11-29-a-later-filters-exec-only-rule-drops-an-earlier-filters-redaction-patterns.md`
-  (the value policy the classifier returns).
+  (the value policy the classifier returns). Closed 2026-12-14, fixed in
+  codetracer-trace-format 2fd7247d.
 
 ## Confirmation
 
