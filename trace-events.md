@@ -1347,9 +1347,12 @@ recorder behaving badly. It is the normal shape for two very common cases:
   reaches the writer as `call` / `step` / `return` / `variable x`, because the
   value does not exist until `f` has returned, and the return has already
   flushed the step.
-* **A call's arguments.** Recorders stage each argument as a step variable as
-  well as a call argument, and they do it *before* `register_call`, at a moment
-  when the caller's own step is typically already flushed.
+* **A call's arguments.** Recorders stage each argument as a call argument
+  before `register_call` and as a step variable right after it, once the
+  `register_call` has flushed the caller's step. The step variable is meant for
+  the callee's first step, where the argument is in scope. (Staging the step
+  variable *before* `register_call` puts it on the caller's step when one is
+  open.)
 
 Those values are said to be staged **in the gap**, and what a writer does with
 them is a correctness question, not a housekeeping one.
@@ -1358,6 +1361,8 @@ them is a correctness question, not a housekeeping one.
 
 **Values staged while no step is open MUST attach to the next step the writer
 emits, and the writer MUST NOT emit a step of its own to carry them.**
+The one exception is a call that returns without a step (§"A call that returns
+without a step").
 
 Carrying them forward is correct on the format's own terms: `StepValues` is "all
 variable values visible at this step", and the next step is the first step at
@@ -1385,6 +1390,19 @@ count stops matching what the recorder emitted, and no recorder author can
 predict it, because whether the extra step appears depends on whether a value
 happened to be staged at that moment. It is the same class of defect as folding a
 column into a line-only address: a plausible position that is not a real one.
+
+### A call that returns without a step
+
+The rule has one exception. When no step is emitted between a `register_call`
+and its matching return, the values staged after that `register_call` — the callee's argument variables, and anything else staged
+while the callee had no step — MUST be discarded at the return. They belong to
+the callee's frame. The step they were waiting for is the callee's first step,
+which never came, and the next step the writer emits is the caller's. Carrying
+them to it shows a callee's arguments as variables of the caller, one frame too
+shallow. The arguments are not lost: they stay on the call record's `args`.
+Values staged *before* that `register_call` are in the caller's gap (a binding
+such as `y` in `y = f()` followed by `g(x)`) and keep the rule above. So do
+values staged after the return.
 
 ### Which exec records are steps
 
