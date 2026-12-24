@@ -930,13 +930,19 @@ Header (12 bytes):
 ### Extended flags (`flags_ext`)
 
 `flags_ext` is the u32 at bytes 8..12, immediately after the u16 `flags`; the
-body starts at byte 12. Versions 6 and 7 always carry it, `0` included.
+body starts at byte 12. Versions 6 to 8 always carry it, `0` included.
 
 ```
   flags_ext bit 0     -- FLAG_EXT_HAS_SOURCE_RELOAD: steps.dat may contain
                          SourceReload records (tag 0x08); see trace-events.md
                          §"Source Reload Marker (Tag 0x08)"
-  flags_ext bits 1-31 -- reserved
+  flags_ext bit 1     -- FLAG_EXT_MCR_ORDERED_ATOMIC_EVENTS: an MCR recording's
+                         per-thread event streams may contain
+                         evSyncOrderedAtomic (type 141), one stored event for
+                         an acquire and release pair; layout and expansion:
+                         codetracer-specs Multi-Core-Recorder.md §9.2.1,
+                         "Ordered-atomic trace event"
+  flags_ext bits 2-31 -- reserved
 ```
 
 Requirements:
@@ -947,9 +953,13 @@ Requirements:
   `0` is the ordinary value for a recording that uses no extended feature.
 * **Unknown extended bits MUST be refused.** Unlike the u16 capability and
   stream-presence bits, every allocated extended bit changes what a stream may
-  contain (bit 0 admits a step-stream tag), so a reader that ignored one it
-  does not know would misdecode the stream. A reader refuses a container
-  whose `flags_ext` carries a bit it does not implement, naming the bits.
+  contain (bit 0 admits a step-stream tag, bit 1 an MCR event type), so a
+  reader that ignored one it does not know would misdecode the stream. A
+  reader refuses a container whose `flags_ext` carries a bit it does not
+  implement, naming the bits, and SHOULD also name the bits it implements,
+  in the form `ctfs-container.md` §2 "Older versions are refused" gives for
+  container versions. A reader whose parse of `meta.dat` refuses it MUST NOT
+  read a stream of that container.
 * **A header shorter than 12 bytes MUST be refused.**
 * **Bit 0 is a capability declared at open** (version 6). It says that
   `steps.dat` MAY contain `SourceReload` records, not that it does. A recorder
@@ -963,6 +973,25 @@ Requirements:
   `meta.dat` is written at open and never rewritten, so a crashed recording
   would otherwise hold a sealed chunk with tag 8 under a `meta.dat` that
   makes its readers refuse it.
+* **Bit 1 is a capability declared at open** (version 8). It says that the
+  MCR per-thread event streams MAY contain `evSyncOrderedAtomic` (type 141),
+  not that they do; the event's layout and its expansion into an acquire and
+  release pair are normative in `codetracer-specs`
+  `spec/Recording-Backends/Multi-Core-Recorder/Multi-Core-Recorder.md`
+  §9.2.1, "Ordered-atomic trace event". A recorder that may write the event
+  declares the bit before the first record, and a writer MUST refuse a
+  type-141 event in a recording that did not, failing the call. A recording
+  that declared it and wrote none is well-formed. A reader that walks MCR
+  per-thread streams implements the bit only if it expands the event;
+  otherwise it refuses the container by the rule above. It MUST refuse a
+  type-141 event in a recording that does not declare the bit, naming the
+  event type and the bit, as a reader refuses tag 0x08 (`trace-events.md`
+  §"Source Reload Marker (Tag 0x08)"). A library MAY list the bit as known
+  only when every MCR stream walker it ships expands the event and refuses
+  it without the bit; one that ships none -- the Rust libraries, the
+  db-backend, backend-manager -- MUST list it. The order is readers before
+  writers (§"`markers.dat` — correlation-marker labels"): every parser's
+  known mask carries the bit before any recorder sets it.
 * **`meta.dat` is written once, at open, and is complete then.** Every field
   and every flag is fixed before the first record. A writer MUST refuse a
   call that would change one after that -- setting the working directory or
@@ -1181,6 +1210,12 @@ missing or malformed value. Rationale and migration roadmap:
   open, by the version, rather than opening it, showing its steps and failing
   at its first tag-7 record. Readers refuse every other version, naming it,
   v7 included; fixtures are regenerated.
+- **v8.1** (2026-12-24) -- allocated `flags_ext` bit 1
+  `FLAG_EXT_MCR_ORDERED_ATOMIC_EVENTS` (§ "Extended flags (`flags_ext`)").
+  No layout change and no version change: an unknown extended bit is
+  already refused by every reader, so a reader that predates the bit
+  refuses a recording that declares it, naming the bit, and a recording
+  that does not declare it is unchanged.
 
 ### Extended Fields (flags bitmask)
 
