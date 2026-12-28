@@ -942,18 +942,26 @@ body starts at byte 12. Versions 6 to 8 always carry it, `0` included.
                          an acquire and release pair; layout and expansion:
                          codetracer-specs Multi-Core-Recorder.md §9.2.1,
                          "Ordered-atomic trace event"
-  flags_ext bits 2-31 -- reserved
+  flags_ext bit 2     -- FLAG_EXT_STEPS_CHUNK_THREAD: once a thread switch was
+                         recorded, every later steps.dat chunk opens with a
+                         ThreadSwitch; see trace-events.md §"Encoding Rules"
+                         (not yet built)
+  flags_ext bits 3-31 -- reserved
 ```
 
 Requirements:
 
+* **A bit is assigned only in the list above,** by the change that adds its line.
+  No other document reserves one: a planned feature says that it needs a bit and
+  gets the next free number when its line lands here.
 * **One layout.** Version 5 carried the word only when an extended flag was
   set and version 4 never did, so a reader had two header lengths to tell
   apart by version; version 6 always carries it and has one. A `flags_ext` of
   `0` is the ordinary value for a recording that uses no extended feature.
 * **Unknown extended bits MUST be refused.** Unlike the u16 capability and
   stream-presence bits, every allocated extended bit changes what a stream may
-  contain (bit 0 admits a step-stream tag, bit 1 an MCR event type), so a
+  contain (bit 0 admits a step-stream tag, bit 1 an MCR event type, bit 2 a
+  thread record that is not an event of the program), so a
   reader that ignored one it does not know would misdecode the stream. A
   reader refuses a container whose `flags_ext` carries a bit it does not
   implement, naming the bits, and SHOULD also name the bits it implements,
@@ -992,6 +1000,12 @@ Requirements:
   db-backend, backend-manager -- MUST list it. The order is readers before
   writers (§"`markers.dat` — correlation-marker labels"): every parser's
   known mask carries the bit before any recorder sets it.
+* **Bit 2 is a capability declared at open.** A recorder that may
+  record a `ThreadSwitch` and follows "A chunk names its thread"
+  (`trace-events.md` §"Encoding Rules") declares it before the first record. A
+  reader that implements it doesn't count or show the added record as a thread
+  switch of the program. As with bit 1, readers come before writers: every
+  parser's known mask carries the bit before any writer sets it.
 * **`meta.dat` is written once, at open, and is complete then.** Every field
   and every flag is fixed before the first record. A writer MUST refuse a
   call that would change one after that -- setting the working directory or
@@ -1216,6 +1230,8 @@ missing or malformed value. Rationale and migration roadmap:
   already refused by every reader, so a reader that predates the bit
   refuses a recording that declares it, naming the bit, and a recording
   that does not declare it is unchanged.
+- **v8.2** (2026-12-28, not yet built) -- allocated `flags_ext` bit 2
+  `FLAG_EXT_STEPS_CHUNK_THREAD`, on the same terms as bit 1.
 
 ### Extended Fields (flags bitmask)
 

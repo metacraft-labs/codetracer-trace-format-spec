@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| Status | provisional |
+| Status | provisional; decided: every chunk opens with its thread, declared by a `flags_ext` bit (design choice, 2026-12-21). The text says so; the readers, the writers and the seek test are open |
 | Recorded | 2026-11-28 |
 | Observed in | codetracer-trace-format-spec @ eac36f1 |
 | Area | `trace-events.md` §"Chunked Compression", §"Encoding Rules", §"Execution Stream Events" (`ThreadSwitch`) |

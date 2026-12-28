@@ -1054,7 +1054,31 @@ line the previous step is on is encoded by the same rule as any other (§"Column
 There is no other case. In particular, calls, returns, thread switches and source reloads force
 nothing: a position after a call is written by rule 2 or 3 like any other.
 
+**A chunk names its thread.** In a recording that declares `FLAG_EXT_STEPS_CHUNK_THREAD`
+(`internal-files.md` §"Extended flags (`flags_ext`)"), once it holds a `ThreadSwitch`, every later
+`steps.dat` chunk opens with one that names the current thread, also when the thread did not change. The
+first position after it is an `AbsoluteStep`, as rule 1 says.
+
+- The writer adds this record just before the chunk's first other record. If that record is a
+  `ThreadSwitch` itself, none is added. A recording that ends at a chunk boundary gets no new
+  chunk for it.
+- It is an exec record like any other and owns an empty value record. It isn't an event of the
+  program: it does not close the open step, and values staged after it still belong to that step.
+- A `first_step_id` or `start_step` taken there names the record after the added one.
+- An opening `ThreadSwitch` is the added one if it names the thread already current. After a seek,
+  only the previous chunk tells.
+
+The rule starts at the first `ThreadSwitch`, because a writer can't know earlier that a second
+thread will come. *Design choice, 2026-12-21.* ☐ Not yet built.
+
 **Reading.** A reader decodes a chunk by itself, starting without a cursor:
+
+- With `FLAG_EXT_STEPS_CHUNK_THREAD`, a chunk's first step runs on the thread that the chunk's
+  opening `ThreadSwitch` names. A chunk that opens without one lies before the recording's first
+  `ThreadSwitch`, so its steps up to that record run on the recording's first thread, whose
+  id may be unknown. Without the
+  flag, a reader that seeks into a chunk doesn't know the thread until it has found the nearest
+  earlier `ThreadSwitch`. It never guesses: it searches, or reports the thread as unknown.
 
 - A `DeltaStep` that comes before the chunk's first `AbsoluteStep` has nothing to be relative
   to. A reader MUST refuse it, naming the chunk; it MUST NOT resolve it against `0`, and
@@ -1236,7 +1260,7 @@ The synthetic-corpus numbers are subject to revision once column-aware recorders
 
 ### Chunked Compression
 
-Events are grouped into **chunks** of `chunk_size` records (default: 4096). Each chunk is independently Zstd-compressed and independently decodable: its first position record is an `AbsoluteStep` (§"Encoding Rules"), so a reader that seeks to a record inflates and decodes that one chunk and nothing before it. Chunks contain **only compressed data** -- no inline headers. All metadata lives in companion index streams.
+Events are grouped into **chunks** of `chunk_size` records (default: 4096). Each chunk is independently Zstd-compressed and independently decodable: its first position record is an `AbsoluteStep`, and in a recording that declares `FLAG_EXT_STEPS_CHUNK_THREAD` and holds a thread switch it opens with the current thread (§"Encoding Rules"), so a reader that seeks to a record inflates and decodes that one chunk and nothing before it. Chunks contain **only compressed data** -- no inline headers. All metadata lives in companion index streams.
 
 ```
 steps.dat:  [compressed_chunk_0][compressed_chunk_1][compressed_chunk_2]...
@@ -1410,7 +1434,8 @@ Only a step record (`AbsoluteStep`, `DeltaStep`) opens a step, and every step re
 at another column of the line the previous step is on included. The other exec records -- a thread
 switch, start or exit, a raise or a catch, a source reload -- close the open step like a call or a
 return does, and each owns a value record that stays **empty**: values staged after one of them
-attach to the next step, like values staged after a call. A value written into such a record sits
+attach to the next step, like values staged after a call. (The `ThreadSwitch` that only opens a
+chunk is the exception: §"Encoding Rules".) A value written into such a record sits
 at an exec index `variables_at` never answers for, which is the first failure above.
 
 ### One `StepValues` event per record, first
