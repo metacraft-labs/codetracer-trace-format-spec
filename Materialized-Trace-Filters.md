@@ -20,6 +20,15 @@ nothing is left out of it, and every value the process held, a password
 included, is in the recording. Such a recording is as sensitive as the
 memory it captured.
 
+A materialized trace made from a memory recording, or an export of its
+materialized data, is an output of its own, and filters apply to it. The tool
+that makes the output loads the filter chain that the user configured and
+records the filters it used, as a recorder does (§7). A portable copy of a
+memory recording is still a memory recording and is not filtered.
+The memory recording itself stays unchanged and as sensitive
+as before; the filtered output says nothing about whether the recording may be
+shared. *Design choice, 2026-12-23.* ☐ Planned.
+
 ## 1. Purpose
 
 The recorders that write materialized traces capture execution events from a
@@ -68,7 +77,8 @@ performance guidance every recorder must follow.
 ### Out of scope (explicit non-goals)
 
 - Native memory recorders (MCR, rr, TTD) and their recordings. Filters apply
-  to materialized traces only (the opening of this document).
+  to materialized traces only, including those made from a memory recording
+  (the opening of this document).
 - Encoding filter rules in the event streams. Filters are a recorder-side
   configuration concern; the trace records the _result_ of filtering (events
   that survived), the _provenance_ of each active filter file and its bytes;
