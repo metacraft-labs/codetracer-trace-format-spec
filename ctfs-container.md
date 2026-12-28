@@ -1655,6 +1655,15 @@ Concretely:
    by "In-place record publication", and then the keyed member's own entry if the member grew. The
    entries written are those that changed
    (§6, "Root publication"); a seal does not rewrite the root region.
+
+   *One exception: the values that may still change.* A full `values.dat` chunk that holds the
+   value record of the last step, or a record after it, doesn't seal yet, because values staged
+   later may still belong to that step (`trace-events.md` §"Where the recording ends with values
+   still staged"). It seals when the next step begins, before that step's own records are appended,
+   or at close. Until then a reader sees the joint prefix of `steps.dat` and `values.dat`, as for
+   any unsealed chunk, and a crash loses at most what is held back. A published chunk is never
+   rewritten.
+   *Design choice, 2026-12-21.* ☐ The writers don't hold the chunk back yet.
 3. **Within a chunk, buffering is allowed.** The records of a chunk that has not sealed may live
    only in memory; a crash loses them, and nothing earlier.
 4. **Close-time members** -- `step-map.ns` and any other index built from the whole recording --
@@ -1727,7 +1736,9 @@ appends. A split-stream writer appends exactly as follows, and in no other order
 5. **A chunk**: when a chunk seals, its bytes are appended to its `.dat`, then its index entry to its
    `.idx`. An exec record and its value record are appended when the step is complete, exec record
    first, so a step that seals both streams appends the `steps.dat` chunk and entry, then the
-   `values.dat` chunk and entry. A call record is appended when it and every call with a lower key
+   `values.dat` chunk and entry. A `values.dat` chunk that is held back ("Durability" rule 2) is
+   appended when it seals: when the next step begins, before that step's records, or at close, directly
+   before the trailing partial chunk of `values.dat` (rule 6). A call record is appended when it and every call with a lower key
    have returned; an I/O event record when it is registered; a span chunk seals at its record limit
    or at a flush (`internal-files.md` §"`spans.dat` / `spans.idx` / `spantype.ns`").
 6. **At close**, in this order: `meta.dat`, with the filter files as in 4, if no record was made;
@@ -1824,7 +1835,7 @@ Two u64 reads + one compressed chunk read. Index typically fits in 1-2 blocks.
 ### Writer Protocol
 
 1. Accumulate records into buffer
-2. When buffer reaches `chunk_size` records:
+2. When buffer reaches `chunk_size` records (a held-back `values.dat` chunk waits: §6, "Durability" rule 2):
    a. Encode records
    b. Compress with Zstd
    c. Write compressed data to `foo.dat` and publish its file entry (`Size`, `MapBlock`)

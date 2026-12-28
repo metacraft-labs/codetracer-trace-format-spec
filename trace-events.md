@@ -1442,10 +1442,11 @@ a step makes the total depend on whether a value happened to be staged when the
 recording ended, which is not something a recorder author can predict, and turns
 a stated guarantee into an approximation.
 
-Concretely: a writer still buffering the last step's value record amends it. A
-writer that has already emitted that record has to be able to amend it anyway —
-keeping the most recent record amendable is a writer-side obligation, not an
-excuse to emit a second step.
+Concretely: the writer amends the last step's value record. It can always do so,
+because it never publishes that record before a later step makes it final: a full
+`values.dat` chunk that holds it is held back (`ctfs-container.md` §6,
+"Durability" rule 2). Keeping the most recent record amendable is a writer-side
+obligation, not an excuse to emit a second step.
 
 Where there is no last step either — values staged by a recorder that never
 recorded one — there is nothing to attach them to, and the writer MUST fail the

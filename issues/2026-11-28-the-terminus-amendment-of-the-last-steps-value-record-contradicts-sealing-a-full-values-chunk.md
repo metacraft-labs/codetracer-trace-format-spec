@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| Status | open (awaiting decision: which rule yields at a full values chunk) |
+| Status | confirmed; decided: answer 1, the tail is withheld (design choice, 2026-12-21). The text says so; the writers and their tests (a recording that ends exactly at a full chunk, and a crash before publication) are open |
 | Recorded | 2026-11-28 |
 | Observed in | codetracer-trace-format-spec @ eac36f1 |
 | Area | `trace-events.md` §"Where the recording ends with values still staged"; `ctfs-container.md` §6 "Durability: a writer publishes every sealed chunk" and §6 "Block placement" |
