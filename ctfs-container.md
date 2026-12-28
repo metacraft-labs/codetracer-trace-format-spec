@@ -1663,6 +1663,9 @@ Concretely:
    when their calls return, so its first chunk seals only once its 256 lowest-key calls have all
    returned -- in practice, at close, since the root call is among them. A crashed container
    therefore usually carries no call records; its steps, values and events are still readable.
+   The same holds for a reader that follows a container while it is written. A call-tree query
+   that needs a call record not yet published is answered as *unavailable*, never as empty.
+   *Design choice, 2026-12-27.* ☐ Not yet checked in every reader.
 5. **"Written" means handed to the operating system** (`write`/`pwrite`): it survives the death of
    the process, not the loss of power. A writer need not `fsync`, at a seal or at close; a caller
    that wants power-loss durability syncs the file itself.
