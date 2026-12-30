@@ -42,6 +42,7 @@ This is what the debugger steps through. Each record is compact and fixed-size w
 | 6 | ThreadExit | thread_id: varint | 2 bytes (legacy — present in the current canonical Nim writer; the spec intent is to infer this from the last step in a thread) |
 | 7 | — | not allocated; a reader refuses it (§"Column stops are steps") | — |
 | 8 | SourceReload | reload_ordinal, changed_count, changed[], in_flight_frames (varints) | varies (only in containers declaring `FLAG_EXT_HAS_SOURCE_RELOAD`; see §"Source Reload Marker (Tag 0x08)") |
+| 9 | ContextSwitch | context_id: varint, thread_id: varint | ~3 bytes (only in containers declaring `FLAG_EXT_HAS_LOGICAL_CONTEXTS`; see §"Logical contexts") |
 
 **Every record in `steps.dat` is one exec record, and exec records are what
 the other streams index.** Record N of `steps.dat` — whatever its tag — owns
@@ -49,14 +50,14 @@ record N of `values.dat` (empty when the record carries no values), and the
 `first_step_id` / `last_step_id` of `calls.dat` and the `step_id` of
 `events.dat` are exec-record indices in the same numbering. A writer MUST
 advance that index for every record it writes to `steps.dat`, including the
-records that carry no position (tags 2–6 and 8); a writer
+records that carry no position (tags 2–6, 8 and 9); a writer
 that counted only position-bearing records would attribute every call
 boundary, value and I/O event after the first such record to the wrong exec
 record, with nothing in the container to reveal the drift. A *logical* step
 count, where a tool needs one, is a derived quantity: the number of step
 records (`AbsoluteStep`, `DeltaStep`), and no other exec record. A stop at another
 column of the line the previous step is on is a step like any other (§"Column
-stops are steps"). `Raise`, `Catch`, the thread records and `SourceReload` are
+stops are steps"). `Raise`, `Catch`, the thread records, `SourceReload` and `ContextSwitch` are
 not steps (§"Which exec records are steps"), and a reader that reports a step count --
 `ct-print`'s totals, a C ABI accessor, a debugger's step counter -- MUST NOT
 count them. The exec-record count stays available beside it, under its own
@@ -111,6 +112,16 @@ The materialized container stores the value stream as its own seekable CTFS file
    A reader that knows the tag reads `payload_len` and decodes the payload; if `pos + payload_len > record_end` it reports a truncation error. Tags 0–9 carry no prefix; each fixes its own layout. The prefix costs one varint per event (one byte for payloads under 128 bytes).
 2. **An unknown tag refuses the trace.** A reader that meets an event tag it does not know, of any value, refuses the trace: it publishes nothing from it and reports that the recording requires a newer reader, naming the stream, the record and the tag. When the trace names the format version that produced it (the container header version, the `meta.dat` version), the report names it, so that a product built on the reader can name the CodeTracer version that reads the recording. A reader never skips an unknown event, because the events after it may depend on it, and a trace shown without them would be shown as if it were whole.
 3. **What CodeTracer shows.** Opening such a trace fails with "This recording needs a newer version of CodeTracer (version X or later)", X being the first release whose reader knows the format version the trace names, and without the parenthesis when the version is unknown.
+
+##### A value record that does not decode
+
+An empty value record (a zero count) and one that does not decode (a truncated record, malformed
+CBOR) are different answers. In `ct-print --json`, the step's entry in `steps` carries
+`valuesError`, a string naming the decode failure, when its values could not be decoded, and omits
+it otherwise; `values` then holds no entry for that step. A step with no `valuesError` and no entry
+in `values` is decoded-empty. The warning on standard error stays. An unknown tag is not this case:
+it refuses the whole trace (§"Forward Compatibility and Self-Delimiting Events").
+The other JSON modes carry the same field. _Design choice, 2026-12-27._ ☐ Not yet built.
 
 #### 3. Call Stream (`calls.dat`) — call tree records, one per function call
 
@@ -288,6 +299,7 @@ Events are no longer in a single stream. Each event type belongs to exactly one 
 | 6 | `ThreadExit` | `thread_id: varint` | Legacy — current canonical Nim writer emits this; spec intent is to infer from last step |
 | 7 | — | — | Not allocated. No writer emits it, and a reader refuses it, naming the tag: a stop at another column of a line is an ordinary step (§"Column stops are steps") |
 | 8 | `SourceReload` | `reload_ordinal: varint`, `changed_count: varint`, `changed_count` × (`old_path_id`, `new_path_id`, `generation`: varint), `in_flight_frames: varint` | Source files were reloaded under new path ids; allowed only when `meta.dat` declares `FLAG_EXT_HAS_SOURCE_RELOAD` (see §"Source Reload Marker (Tag 0x08)") |
+| 9 | `ContextSwitch` | `context_id: varint`, `thread_id: varint` | Execution switched to a different logical context on an OS thread; allowed only when `meta.dat` declares `FLAG_EXT_HAS_LOGICAL_CONTEXTS` (§"Logical contexts") |
 
 #### Source Reload Marker (Tag 0x08)
 
@@ -340,6 +352,48 @@ Requirements:
   no `global_position_index`, does not change the running position a following
   `DeltaStep` is relative to, and is not a step: a reader
   MUST NOT resolve it to a source location or count it as a logical step.
+
+#### Logical contexts
+
+OS threads and logical contexts (coroutines, fibers, interleaved scripting altitudes that yield
+to each other on one OS thread) have separate id spaces, so the two cannot collide.
+_Design choice, 2026-12-27; the rules on id 0, on a `ThreadSwitch` and on a chunk's start,
+2026-12-30._ ☐ Not yet built.
+
+* **`ThreadSwitch`, `ThreadStart` and `ThreadExit` name OS threads only**, and so does every other
+  `thread_id` in the container (a crossing span's included, `nested-trace-correlation.md` §1.5).
+* **`ContextSwitch` (tag 9) records a switch of logical context.** It carries the context's id and
+  the OS thread it now runs on, which is the thread of the last `ThreadSwitch` before it. When no
+  `ThreadSwitch` precedes it, as on a single-threaded host, its `thread_id` names the OS thread the
+  recording runs on, and that thread is then in force as if a `ThreadSwitch` to it had preceded the
+  record. This does not count as a `ThreadSwitch` for "A chunk names its thread" (§"Encoding Rules"). A reader refuses a `ContextSwitch` whose `thread_id` differs from the thread in force,
+  naming the record.
+* **A context id names one logical context for the whole recording** and is never reused, whatever
+  the VM does with its own handles. Id `0` names no context: `ContextSwitch` with id `0` says that
+  the thread went back to code that runs in none.
+* **The context in force** is the one the last `ContextSwitch` named. A `ThreadSwitch` to another
+  thread ends it: the steps after it run in no context until the next `ContextSwitch`. A writer that
+  switches to a thread whose code runs inside a context therefore writes the `ThreadSwitch` and then
+  the `ContextSwitch`, also when that thread was in the same context before. A context that moves
+  between OS threads is visible as a `ContextSwitch` naming a different `thread_id`. A recording
+  without cooperative scheduling writes no `ContextSwitch`.
+* **A chunk names its context.** While a context is in force, a new `steps.dat` chunk opens with a
+  `ContextSwitch` naming it, after the `ThreadSwitch` that §"Encoding Rules" ("A chunk names its
+  thread") puts there. None is added when the chunk's first other record is a `ContextSwitch` or a
+  `ThreadSwitch` to another thread; if it is a `ThreadSwitch` to the thread in force, the
+  `ContextSwitch` follows it. An opening `ContextSwitch` is the added one if it names the context
+  already in force; after a seek, only the previous chunk tells. The added record is treated like the added `ThreadSwitch`: it
+  owns an empty value record, it does not close the open step, and it is not shown as a switch of
+  the program. A chunk that opens without a `ContextSwitch` starts in no context.
+* It occupies an exec record and is not a step (§"Which exec records are steps").
+* **Declared, or refused.** A writer emits `ContextSwitch` records only in a trace whose recorder
+  declared `FLAG_EXT_HAS_LOGICAL_CONTEXTS` (`flags_ext` bit 3) at open, together with
+  `FLAG_EXT_STEPS_CHUNK_THREAD` (`internal-files.md` §"Extended flags (`flags_ext`)"), and refuses
+  one otherwise; a declared trace may contain none. A reader MUST refuse tag 9, by name, in a
+  container that does not declare the flag, and a container that declares it without
+  `FLAG_EXT_STEPS_CHUNK_THREAD`. A reader built before the flag refuses a declared container at
+  open, because it refuses every extended bit it does not implement, rather than failing at its
+  first `ContextSwitch`. Containers written before the change carry no tag 9 and read unchanged.
 
 ### Value Stream Events (`values.dat`)
 
@@ -1033,7 +1087,7 @@ These rules are normative for writers: two writers given the same recording writ
 `steps.dat`, byte for byte. They bind readers only where §"Reading" says so.
 
 **The cursor.** Position records -- `AbsoluteStep` (0) and `DeltaStep` (1) -- each leave a running
-position, the *cursor*, at the position they denote. Every other record (tags 2-6 and 8) leaves it
+position, the *cursor*, at the position they denote. Every other record (tags 2-6, 8 and 9) leaves it
 where it was. There is one cursor for the whole stream, whatever thread a
 record belongs to, and it does not survive a chunk boundary: each `steps.dat` chunk (§"Chunked
 Compression") starts without one.
@@ -1051,7 +1105,7 @@ So each record takes the shorter encoding, and a tie goes to the `AbsoluteStep`.
 never decides whether a record is a step: both forms are steps, and a stop at another column of the
 line the previous step is on is encoded by the same rule as any other (§"Column stops are steps").
 
-There is no other case. In particular, calls, returns, thread switches and source reloads force
+There is no other case. In particular, calls, returns, thread and context switches and source reloads force
 nothing: a position after a call is written by rule 2 or 3 like any other.
 
 **A chunk names its thread.** In a recording that declares `FLAG_EXT_STEPS_CHUNK_THREAD`
@@ -1064,7 +1118,8 @@ first position after it is an `AbsoluteStep`, as rule 1 says.
   chunk for it.
 - It is an exec record like any other and owns an empty value record. It isn't an event of the
   program: it does not close the open step, and values staged after it still belong to that step.
-- A `first_step_id` or `start_step` taken there names the record after the added one.
+- A `first_step_id` taken there names the record after the last added one. A `start_step` is the
+  count of exec records so far and may name an added record.
 - An opening `ThreadSwitch` is the added one if it names the thread already current. After a seek,
   only the previous chunk tells.
 
@@ -1260,7 +1315,7 @@ The synthetic-corpus numbers are subject to revision once column-aware recorders
 
 ### Chunked Compression
 
-Events are grouped into **chunks** of `chunk_size` records (default: 4096). Each chunk is independently Zstd-compressed and independently decodable: its first position record is an `AbsoluteStep`, and in a recording that declares `FLAG_EXT_STEPS_CHUNK_THREAD` and holds a thread switch it opens with the current thread (§"Encoding Rules"), so a reader that seeks to a record inflates and decodes that one chunk and nothing before it. Chunks contain **only compressed data** -- no inline headers. All metadata lives in companion index streams.
+Events are grouped into **chunks** of `chunk_size` records (default: 4096). Each chunk is independently Zstd-compressed and independently decodable: its first position record is an `AbsoluteStep`, and in a recording that declares `FLAG_EXT_STEPS_CHUNK_THREAD` and holds a thread switch it opens with the current thread and, while a context is in force, the current context (§"Encoding Rules"), so a reader that seeks to a record inflates and decodes that one chunk and nothing before it. Chunks contain **only compressed data** -- no inline headers. All metadata lives in companion index streams.
 
 ```
 steps.dat:  [compressed_chunk_0][compressed_chunk_1][compressed_chunk_2]...
@@ -1396,7 +1451,7 @@ writer has always done.
 Two tempting alternatives are both wrong, and both have shipped:
 
 **Do not park them on a record that is not a step.** A thread record, a raise,
-a catch or a source reload is not a step (§"Which exec records are steps"). A
+a catch, a context switch or a source reload is not a step (§"Which exec records are steps"). A
 value record written parallel to one sits at an exec index that no step
 occupies: it is unreachable from `variables_at` for
 every step in the trace, so the values are written and then never readable. The
@@ -1432,10 +1487,10 @@ values staged after the return.
 
 Only a step record (`AbsoluteStep`, `DeltaStep`) opens a step, and every step record does, a stop
 at another column of the line the previous step is on included. The other exec records -- a thread
-switch, start or exit, a raise or a catch, a source reload -- close the open step like a call or a
+switch, start or exit, a context switch, a raise or a catch, a source reload -- close the open step like a call or a
 return does, and each owns a value record that stays **empty**: values staged after one of them
-attach to the next step, like values staged after a call. (The `ThreadSwitch` that only opens a
-chunk is the exception: §"Encoding Rules".) A value written into such a record sits
+attach to the next step, like values staged after a call. (The `ThreadSwitch` and the
+`ContextSwitch` that only open a chunk are the exception: §"Encoding Rules", §"Logical contexts".) A value written into such a record sits
 at an exec index `variables_at` never answers for, which is the first failure above.
 
 ### One `StepValues` event per record, first

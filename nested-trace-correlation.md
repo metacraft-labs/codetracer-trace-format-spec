@@ -181,16 +181,18 @@ per-step — so neither taxes the hot path:
    the recorder maintains the current-crossing stack **per logical context**.
 
 2. **The on-disk projection carries the owning context**, so the fallback path
-   (§1.1) — which has no recreated memory — can still disambiguate. A VM crossing
-   span's `thread_id` is the **logical context id** the VM assigned (for a
-   non-cooperative VM this coincides with the OS thread), and `structural` bit 0
-   `contiguous_on_one_thread` is set **false** whenever the context's steps
-   interleave with another's on the global timeline — the explicit signal that
-   `[start_step, end_step]` is *not* a contiguous ownership set and membership must
-   be filtered by owning context. The fallback recovers `owner(N)` from the step
-   stream's `ThreadSwitch` markers (coarse — one per yield, so a bounded local scan
-   or a small companion index suffices), then filters covering crossings to that
-   context before taking the innermost.
+   (§1.1) — which has no recreated memory — can still disambiguate. Logical
+   contexts and OS threads have separate id spaces (`trace-events.md`
+   §"Logical contexts"): a VM crossing span's `thread_id` is the OS thread it
+   runs on, and a crossing opened inside a logical context names that context
+   in its `context_id` metadata entry (the context id, in decimal). `structural`
+   bit 0 `contiguous_on_one_thread` is set **false** whenever the context's
+   steps interleave with another's on the global timeline — the explicit signal
+   that `[start_step, end_step]` is *not* a contiguous ownership set and
+   membership must be filtered by owning context. The fallback recovers
+   `owner(N)` from the step stream's `ContextSwitch` records (coarse — one per
+   yield, so a bounded local scan or a small companion index suffices), then
+   filters covering crossings to that context before taking the innermost.
 
 No per-step context tag is added to the step stream: that would tax the hot path
 for a query the memory-read path answers for free and the fallback answers from the

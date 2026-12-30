@@ -667,8 +667,8 @@ pays back more than its decoding. A lookup after the load is unchanged, and a re
 line inflates one chunk of at most about 64 KiB.
 
 A step id is the step's **exec-record index**: its index in `steps.dat`, and so the index of its
-value record in `values.dat`. Thread, raise/catch and source-reload records count, so the ids of a
-trace with thread switches are not consecutive. `path_id` and `line` are the coordinates the step
+value record in `values.dat`. Thread, context-switch, raise/catch and source-reload records count, so
+the ids of a trace with thread or context switches are not consecutive. `path_id` and `line` are the coordinates the step
 was registered at (the `paths.dat` id and the line as registered, truncated to 32 bits), not its
 global line index -- except that a step registered at line `0` is keyed under line `1`, as it is
 recorded everywhere else (§"Global Line Index", "Line 0 is line 1, everywhere").
@@ -802,14 +802,22 @@ per container, from a counter separate from the ids recorders give `register_spa
 collide under last-record-wins, so a recording that opens crossings MUST NOT also register spans of
 its own; a writer is not required to detect the mix.
 
-`begin_crossing(span_type)` appends, and immediately flushes, an open record: `span_id` the next
-minted id, `parent_span_id` 0, flags open, status unknown, every wall time, `process_ord` and
-`thread_id` 0, `start_step` the number of exec records written so far, after the writer has written any step it
-was holding back (so the id of the first step inside the crossing), `end_step` 0, `label` empty, structural bits 0 and 1 set, no metadata.
+`begin_crossing(span_type, thread_id, context_id)` (the recorder passes the OS thread it
+is on and the logical context in force, or none) appends, and immediately flushes, an open record:
+`span_id` the next minted id, `parent_span_id` 0, flags open, status unknown, every wall time and
+`process_ord` 0, `thread_id` the OS thread the crossing opens on, `start_step` the number of exec
+records written so far, after the writer has written any step it was holding back (so no step
+inside the crossing has a lower id), `end_step` 0, `label` empty, structural bits 0 and 1 set, and, for
+a crossing opened inside a logical context, one metadata entry `context_id` (the context id, in
+decimal), carried by the open and the settled record alike; otherwise no metadata.
 `end_crossing(span_id)` appends, and flushes, the settled record: the same fields with flags 0,
+structural bit 0 cleared if a `ThreadSwitch` or `ContextSwitch` other than one added at a chunk's
+start was recorded inside the crossing,
 status ok, and `end_step` the last exec record written (their count minus one, or 0 when there is
-none). Crossings nest and close innermost first: `end_crossing` of anything but the innermost open
-crossing is an error, and writes nothing. A crossing still open at close stays open in the stream.
+none). Crossings nest per logical context (per OS thread outside every context) and close innermost
+first within it: `end_crossing` of anything but the innermost open crossing of its context is an
+error, and writes nothing. A crossing still open at close stays open in the stream.
+Bit 0 of an open record says nothing yet: a reader filters an open crossing by its context.
 
 #### `linehits.tc` — line hits
 
@@ -946,7 +954,13 @@ body starts at byte 12. Versions 6 to 8 always carry it, `0` included.
                          recorded, every later steps.dat chunk opens with a
                          ThreadSwitch; see trace-events.md §"Encoding Rules"
                          (not yet built)
-  flags_ext bits 3-31 -- reserved
+  flags_ext bit 3     -- FLAG_EXT_HAS_LOGICAL_CONTEXTS: steps.dat may contain
+                         ContextSwitch records (tag 9); see trace-events.md
+                         §"Logical contexts" (not yet built)
+  flags_ext bit 4     -- FLAG_EXT_SEEDED_STATIC_HASH: every S3 index member has
+                         the header block of ctfs-keyed-families.md §5.8.5
+                         (not yet built)
+  flags_ext bits 5-31 -- reserved
 ```
 
 Requirements:
@@ -960,8 +974,9 @@ Requirements:
   `0` is the ordinary value for a recording that uses no extended feature.
 * **Unknown extended bits MUST be refused.** Unlike the u16 capability and
   stream-presence bits, every allocated extended bit changes what a stream may
-  contain (bit 0 admits a step-stream tag, bit 1 an MCR event type, bit 2 a
-  thread record that is not an event of the program), so a
+  contain or how a member is laid out (bits 0 and 3 each admit a step-stream
+  tag, bit 1 an MCR event type, bit 2 a thread record that is not an event of
+  the program, bit 4 another layout of the S3 index), so a
   reader that ignored one it does not know would misdecode the stream. A
   reader refuses a container whose `flags_ext` carries a bit it does not
   implement, naming the bits, and SHOULD also name the bits it implements,
@@ -1006,6 +1021,24 @@ Requirements:
   reader that implements it doesn't count or show the added record as a thread
   switch of the program. As with bit 1, readers come before writers: every
   parser's known mask carries the bit before any writer sets it.
+* **Bit 3 is a capability declared at open.** It says that `steps.dat` MAY
+  contain `ContextSwitch` records (`trace-events.md` §"Logical contexts"), not
+  that it does. A recorder whose VM schedules logical contexts declares it
+  before the first record, together with bit 2, and a writer MUST refuse a
+  `ContextSwitch` in a trace that did not. A container that does not declare
+  it carries no tag 9, so containers written before the bit was allocated read
+  unchanged. As with bit 1, readers come before writers.
+* **Bit 4 is a capability declared at open.** It says that every S3 member the
+  container holds has the header block of `ctfs-keyed-families.md` §5.8.5, not
+  that it holds one. A writer that may publish an S3 member declares it before
+  the first record; one that did not publishes none. A writer of a new
+  container from an old one (a canonical repack, a slice, an export) builds S3
+  anew, and declares the bit in the new `meta.dat` exactly when it writes a
+  family for which it builds S3. A reader refuses an S3 member
+  in a container that does not declare the bit, naming the member: it is in the
+  headerless layout. A reader built before the bit refuses the container at open,
+  so it never looks a key up in a layout it would misread. As with bit 1,
+  readers come before writers.
 * **`meta.dat` is written once, at open, and is complete then.** Every field
   and every flag is fixed before the first record. A writer MUST refuse a
   call that would change one after that -- setting the working directory or
@@ -1232,6 +1265,9 @@ missing or malformed value. Rationale and migration roadmap:
   that does not declare it is unchanged.
 - **v8.2** (2026-12-28, not yet built) -- allocated `flags_ext` bit 2
   `FLAG_EXT_STEPS_CHUNK_THREAD`, on the same terms as bit 1.
+- **v8.3** (2026-12-30, not yet built) -- allocated `flags_ext` bit 3
+  `FLAG_EXT_HAS_LOGICAL_CONTEXTS` and bit 4 `FLAG_EXT_SEEDED_STATIC_HASH`, on
+  the same terms as bit 1.
 
 ### Extended Fields (flags bitmask)
 

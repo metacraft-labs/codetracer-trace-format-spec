@@ -499,7 +499,7 @@ entry.
 |---|---|---|
 | **S1** | **Sorted record array with block fences**: records (or references) in key order, plus a fence array of first keys, optionally in Eytzinger order | the `step-map.ns` shape; exact and ordered; one or two reads warm |
 | **S2** | **Bulk-loaded B+tree** (`NSB1` `bulkLoad`) | what `linehits.tc`, `corrmark.ns`, `cppages.ns` and `snappages.ns` use today |
-| **S3** | **Static hash**: bucketized open addressing at a fixed load, or a minimal perfect hash (CHD, BBHash, PTHash) over the final key set | exact only; one read per lookup at low space |
+| **S3** | **Static hash**: bucketized open addressing at a fixed load, or a minimal perfect hash (CHD, BBHash, PTHash) over the final key set | exact only; one read per lookup at low space; a seeded build bounds the probe run (§5.8.5) |
 | **S4** | **Succinct monotone sequence** (Elias-Fano) for monotone keys | smallest; ordered; slower to decode |
 | **S5** | **F1 itself** when the keys are dense | no index |
 
@@ -569,8 +569,8 @@ the benchmark took a shortcut, this section says so and specifies the production
 - **The hash** that H1 and S3 use is splitmix64 (`src/util.rs:30-35`), over `u64` arithmetic modulo
   `2^64`: `z = k + 0x9E3779B97F4A7C15; z = (z ^ (z >> 30)) * 0xBF58476D1CE4E5B9;
   z = (z ^ (z >> 27)) * 0x94D049BB133111EB; h(k) = z ^ (z >> 31)`. H1 mixes the member's 64-bit
-  `hash_key` into splitmix64 before taking the bucket, as `h(key ^ hash_key)` (§5.8.4). S3, built at
-  close where G6 does not apply (P9), hashes `h(key)`.
+  `hash_key` into splitmix64 before taking the bucket, as `h(key ^ hash_key)` (§5.8.4). S3 mixes the
+  `seed` its member's header holds the same way, as `h(key ^ seed)` (§5.8.5).
 - **A seal runs in phases.** Each phase hands its buffered bytes to the operating system in block
   order. It then publishes the in-place words and root entries that cover those bytes, in the page
   first and in the file after (`ctfs-container.md` §6, "Writing through the page"). A phase begins only
@@ -872,9 +872,27 @@ address reaches it until a split creates it. A bucket number `n > 0` has one par
 #### 5.8.5 S3, the static bucketized hash (F5)
 
 S3 is one member written once, after its last record exists, and published by one root-entry
-publication. The member is exactly `nb` buckets of 4096 bytes. *The benchmark embedded the image at an
-offset and kept `nb` in a header (`src/workloads/kfm.rs:184-191`). In the production form the member
-holds only the image, and `nb` is its `Size div 4096`.*
+publication. The member is one 4096-byte header block followed by `nb` buckets of 4096 bytes, and
+`nb` is `Size div 4096 - 1`. Bucket `b` is at member offset `(b + 1) * 4096`. *The benchmark
+embedded the image at an offset, kept `nb` in a header and hashed with no seed
+(`src/workloads/kfm.rs:184-191`).*
+
+- **Header block** (_design choice, 2026-12-27; not yet built_). A container whose S3 members have it
+  declares `FLAG_EXT_SEEDED_STATIC_HASH` (`internal-files.md` §"Extended flags (`flags_ext`)"):
+
+  | Offset | Size | Field |
+  |---|---|---|
+  | 0 | 4 | `magic`: the bytes `CTS3` |
+  | 4 | 4 | `version: u32`, `1` |
+  | 8 | 8 | `seed: u64` |
+  | 16 | 4 | `max_probe: u32`, the bound the image was built under |
+  | 20 | 4076 | `0` |
+
+- **Header check.** A reader checks `magic` and `version` before it reads a bucket, and
+  refuses a member whose `magic` is not `CTS3` or whose `version` it does not know, and a member whose
+  `Size` is not a multiple of 4096 or is below 8192, naming the member. A member in the headerless layout written before the header block existed starts with a
+  bucket, whose bytes 2 and 3 are an `overflow` of 0 or 1 and a zero, so it never carries the magic:
+  a reader refuses it by name and never reads it as this layout.
 
 - **Size:** `nb = max(1, ceil(n / (511 * 0.9)))` for `n` entries (`src/families/statics.rs:14-23`).
 - **Bucket:**
@@ -884,20 +902,32 @@ holds only the image, and `nb` is its `Size div 4096`.*
   | 0 | 2 | `count: u16`, at most 511 |
   | 2 | 1 | `overflow: u8`; `1` when a probe passed this bucket full |
   | 3 | 5 | `0` |
-  | 8 + 8·i | 4 | `fp[i] = h(key) >> 32` |
+  | 8 + 8·i | 4 | `fp[i] = h(key ^ seed) >> 32` |
   | 12 + 8·i | 4 | `ref[i]`: a record number (`u32`) |
 
 - **Build** (`src/families/statics.rs:27-55`). Entries are inserted in ascending `(key, ref)` order,
   so that the image is a function of its entries (G12). *The benchmark inserted them in hash-map
   iteration order (`src/workloads/kfm.rs:185`), which is not deterministic.* Each entry goes into
-  bucket `h(key) mod nb`. When that bucket is full, the entry probes to `(b + 1) mod nb`, setting
+  bucket `h(key ^ seed) mod nb`. When that bucket is full, the entry probes to `(b + 1) mod nb`, setting
   `overflow` on every full bucket it passes.
 - **Lookup** (`src/families/statics.rs:57-80`):
-  1. Start at `h(key) mod nb`.
+  1. Read `seed` from the header, and start at `h(key ^ seed) mod nb`.
   2. Collect every `ref` whose `fp` matches.
-  3. Continue to the next bucket while `overflow` is set, for at most `nb` buckets.
+  3. Continue to the next bucket while `overflow` is set, for at most the header's `max_probe`
+     buckets.
 
   Each candidate is confirmed against its record.
+- **Probe bound.** `max_probe` and `k` are writer constants, the same for every writer (§8.3 O-13 chooses them with H1's
+  `max_chain`). The writer builds the image with `seed = h(i)` for `i = 0, 1, …, k - 1` in turn, and
+  keeps the first image whose longest run of buckets a lookup reads, the start bucket included, over
+  all `nb` start buckets, is at most `max_probe`; the seed
+  sequence is fixed, so the member is still a function of its entries (G12). If no seed in `k` tries
+  is within the bound, it publishes no S3 for the member, which keeps the index the family has
+  without it (H1 for a live F3 family, S2 for an F5 family), and records that in its close report.
+  The writer stores the `max_probe` it built under in the header, so a reader checks a
+  member against the bound it was written under and a later change of the constant leaves older
+  members readable. A reader that finds `overflow` set in the `min(max_probe, nb)`-th bucket it reads
+  refuses the member, naming it.
 - **Limit:** a family that can hold `2^32` records or more MUST NOT use S3. Its writer refuses,
   naming the member.
 
@@ -960,7 +990,9 @@ first-stored order, an H1 table's split history, or the seals the source was wri
    declared (`0` stays `0`). It is version 5, with no encryption and no shards.
 2. **The members that belong to no keyed family**, in ascending order of name. Each is appended
    whole, in one append, so its blocks are placed as §5 of `ctfs-container.md` places one append.
-   All of them are published by one seal.
+   All of them are published by one seal. `meta.dat` is copied with `flags_ext` bit 4 set
+   (`internal-files.md` §"Extended flags (`flags_ext`)") when the source holds a family for which
+   step 3 builds S3; nothing else in it changes.
 3. **The keyed families**, in ascending order of their record member's name (`bundle.rec`,
    `corrmark.rec`, `cppages.rec`, `snap.rec`, `threads.rec`). Each is rebuilt from its logical
    content by its own writer, in one seal:
@@ -1447,13 +1479,15 @@ Each item names its decision record. None blocks `CKF-4`. Each says what changes
     first-stored order, the correlation keys' first-seen order and thread creation order, and one
     carrying dead blocks, repack to byte-identical containers; the arms that keep the source's slot
     order or the page store's first-stored order are caught). Adopted as normative on 2026-10-28; this item is closed.
-- **O-13. H1's chain cap and keyed hash (DR-6).**
-  - *Open:* the value of `max_chain` (§5.8.4), and whether the keyed hash and the cap change DR-6's
-    measurements.
+- **O-13. H1's chain cap and keyed hash, and S3's probe bound (DR-6).**
+  - *Open:* the value of `max_chain` (§5.8.4), the values of S3's `max_probe` and `k` (§5.8.5), and
+    whether the keyed hashes and the bounds change DR-6's measurements.
   - *Measurement:* KF-M at 10^6 markers with the keyed hash and the cap, at several values of
     `max_chain`: rule 2's structural test, rule 3's p99 reads, and an arm whose keys all fall into
-    one bucket under `hash_key` 0, where no insert may move more than `max_chain` blocks.
-  - *Result:* the value of `max_chain`, recorded here. If H1 with the cap loses rule 2 or rule 3 to
+    one bucket under `hash_key` 0, where no insert may move more than `max_chain` blocks; for S3,
+    the longest probe run per seed at several values of `max_probe`, the number of seeds tried, and
+    an arm whose keys collide under seed `h(0)`.
+  - *Result:* the values of `max_chain`, `max_probe` and `k`, recorded here. If H1 with the cap loses rule 2 or rule 3 to
     H4 fill-once 64, DR-6 reopens.
 
 ---
