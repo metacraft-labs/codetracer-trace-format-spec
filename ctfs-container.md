@@ -32,7 +32,7 @@ measured against them.
 | G8 | A fixed root one fetch reveals | One fetch of the root region (one 4 KB block unless the writer declared more, §1) reveals the full structure, and the region never grows. Full profile only, and deliberately so: §1d has no alignment because a one-shot load issues no ranged read. |
 | G9 | Streaming-compatible | Companion index available during recording; no finalization needed. |
 | G10 | Compact-profile compatibility | Every member format has a defined compact form (§1d-§1f) or is refused by name by a writer converting to the compact profile. |
-| G11 | Encryption-aware | Container-level encryption flag; all content opaque without the key. |
+| G11 | Encryption-aware | The header has a byte for a container-level encryption scheme. No scheme is defined. |
 | G12 | Deterministic where claimed | Where this document says two writers given the same input produce the same bytes (§1f, §5), layout is a function of the input, not of timing. |
 | G13 | Implementable everywhere it is read | Writers in Nim and Rust; readers in Nim, Rust, Go, C#, TypeScript and Python. Every rule is stated so that each can follow it and refuse by name. |
 | G14 | Compressed storage | Per-member Zstd via chunked compressed tables, transparent to the container layer; and, from v6, an optional whole-file scheme declared in the header (§1a, §1b) because a scheme that covers `meta.dat` cannot be declared inside it. The compact profile uses neither chunked tables nor seekable zstd (§1d). |
@@ -54,7 +54,7 @@ Block 0 begins with the container header. Through version 5 it is 16 bytes. Vers
 |--------|------|-------|-------------|
 | 0--4 | 5 | Magic | `C0 DE 72 AC E2` ("CODE TRACE") |
 | 5 | 1 | Version | `5`, or `6` for a container carrying the fields below |
-| 6 | 1 | Encryption | `0` = none, `1` = AES-256-GCM. Closed set: a reader refuses any other value, and refuses `1`, by name, unless it implements that scheme's envelope |
+| 6 | 1 | Encryption | `0` = none. `1` is reserved for AES-256-GCM: no envelope is defined for it, so a writer MUST NOT write it and a reader MUST refuse it by name. Closed set: a reader MUST refuse every other value, naming it |
 | 7 | 1 | MaxShards | Maximum shard count (`0` = no sharding) |
 | 8--11 | 4 | BlockSize | Block size in bytes (u32 LE, default 4096): 1024, 2048 or 4096 |
 | 12--15 | 4 | MaxRootEntries | Maximum file entries (u32 LE, `0` = auto-fill block 0). Fixed when the container is created and never changed (§1) |
@@ -66,7 +66,7 @@ Block 0 begins with the container header. Through version 5 it is 16 bytes. Vers
 struct ContainerHeader {        // versions 2 .. 5
     uint8_t  magic[5];          // C0 DE 72 AC E2
     uint8_t  version;           // 5
-    uint8_t  encryption;        // 0=none, 1=AES-256-GCM
+    uint8_t  encryption;        // 0=none, 1=reserved (AES-256-GCM)
     uint8_t  max_shards;        // 0 = no sharding
     uint32_t block_size;        // default 4096
     uint32_t max_root_entries;  // 0 = auto-fill block 0
@@ -75,7 +75,7 @@ struct ContainerHeader {        // versions 2 .. 5
 struct ContainerHeaderV6 {      // version 6
     uint8_t  magic[5];          // C0 DE 72 AC E2
     uint8_t  version;           // 6
-    uint8_t  encryption;        // 0=none, 1=AES-256-GCM
+    uint8_t  encryption;        // 0=none, 1=reserved (AES-256-GCM)
     uint8_t  max_shards;        // 0 = no sharding
     uint32_t block_size;        // default 4096
     uint32_t max_root_entries;  // 0 = auto-fill block 0
@@ -115,7 +115,7 @@ different claim even where it is not yet a different layout.
 > container as a whole — the MCR recorder's buffered mode, which did, has been
 > removed.
 
-**Encryption IS in the header** because an encrypted container is opaque -- even `meta.dat` is unreadable without the key.
+**Encryption has its byte in the header** because an encrypted container would be opaque -- even `meta.dat` would be unreadable without the key -- so the declaration has to sit outside what it covers. No scheme is defined yet. Value `1` becomes usable only when this document specifies a complete envelope and test vectors for it. Until then a reader MUST NOT treat such a container as plaintext.
 
 **WHOLE-FILE compression IS in the header, for exactly the reason encryption is.** A scheme applied to the container as a whole covers `meta.dat` and the entry array along with everything else, so a reader told to find the mode anywhere inside the container would have to decompress it in order to learn how to decompress it. That is the same circularity the encryption sentence above resolves, resolved the same way: the declaration sits in the one region the scheme does not cover. The two statements above are therefore not in tension with this one -- the first governs per-member compression, which is settled by a member's format inside the covered region and can be; the `Compression` field governs the whole-file scheme, which lives outside it and must.
 
@@ -350,7 +350,7 @@ root_blocks  = ceil((24 + MaxRootEntries * 24) / BlockSize)
 
 `Compression` says whether the container body is stored under a whole-file scheme. The field covers **the container image from offset 24 to the end of the stored object**; the 24-byte header is always stored as plaintext, since it is what declares the scheme. A reader reconstructs the image as `header || decompress(rest)` and then every offset in this document holds unchanged, including block numbering -- block 0 is still the first `BlockSize` bytes of the reconstructed image and its first 24 bytes are still the header.
 
-Whole-file compression and per-member compression are independent, over disjoint regions. A writer that sets a whole-file scheme would normally leave its members uncompressed; nothing here forbids both and nothing here recommends it. Where `Encryption` and `Compression` are both set, the body is compressed first and encrypted second, and a reader reverses that order -- compressing ciphertext accomplishes nothing, and an unstated order is a field pair with two spellings of one state.
+Whole-file compression and per-member compression are independent, over disjoint regions. A writer that sets a whole-file scheme would normally leave its members uncompressed; nothing here forbids both and nothing here recommends it. If an encryption scheme is defined later and both fields are set, the body is compressed first and encrypted second, and a reader reverses that order -- compressing ciphertext accomplishes nothing, and an unstated order is a field pair with two spellings of one state.
 
 A container at version 5 or below is a **full**-profile container with **no** whole-file compression. That is an inference from a KNOWN version with a fully specified body, not a default applied to an unrecognised value: versions 2 through 5 are each specified above and in the version history, and none of them admits a body a whole-file scheme could cover. The distinction matters because the opposite reading -- "a value I do not recognise means none" -- is the precise defect §1b and §1c close.
 
@@ -483,7 +483,7 @@ A **reader** of a compact container takes a chunk's bytes as its content. It MUS
 | 6 | 24-byte header with `Profile` and whole-file `Compression` (§1a, §1b) and six reserved bytes that MUST be zero. At `Profile = 0` the body is version 5's, so §2's `MapBlock` forms are unchanged; at `Profile = 1` the body is the compact layout of §1d -- a directory and the members concatenated, with no block 0, no mapping block and no alignment. NOT backward compatible, deliberately: the `FileEntry` array moves to `24`, and a reader predating this version refuses the container at the version check rather than reading entries out of the reserved area (§1c). A writer emits 6 only for a container that uses one of the new fields, and §1e says which profile it chooses and what a mid-recording switchover must preserve. |
 | 5 | A member of at most one block is stored without a mapping block, its `MapBlock` carrying the direct-block tag (§2, "Members of at most one block"); an empty member has `MapBlock = 0`. Readers MUST accept 5 -- and 6, which is 5's body behind the extended header -- and MUST refuse every version they do not implement, naming it (§2, "Older versions are refused"; §1c). Writers MUST write 5 unless the container uses a version-6 field. |
 | 4 | Query protocol, network reader, replication, RAM cache, cached trace reader. Backward compatible: v4 readers accept v3 and v2 containers. |
-| 3 | 16-byte header with encryption; binary metadata; BlockSize 4096; MaxRootEntries 0 auto-fill; small file optimization; namespaces |
+| 3 | 16-byte header with an encryption byte; binary metadata; BlockSize 4096; MaxRootEntries 0 auto-fill; small file optimization; namespaces |
 | 2 | Extended header with BlockSize and MaxRootEntries |
 | 1 | Initial format |
 
@@ -853,7 +853,7 @@ The append then runs "Creating a File" and "Appending Data" unchanged. It MUST a
 
 - **Refuse a name that already exists.** Replacing a member is not an operation; a half-replaced
   member is a silent wrong-bytes failure.
-- **Refuse an encrypted container,** whose mapping is opaque without the key.
+- **Refuse a container whose `Encryption` byte is not `0`,** as every reader does (§1).
 - **Refuse a batch the directory cannot hold whole.** If the root region has fewer empty slots than
   the batch has members, the append fails before it writes anything, naming the first member that
   does not fit and the occupancy. It does not grow the directory (§1, rule 2) and it does not attach
@@ -897,7 +897,7 @@ exposed to C consumers as `ct_container_append_files`.
 
 An appender may also add bytes to the end of a member that already exists in a closed container (a
 derived stream that grows by later passes). It reopens the container as above, refusing the same
-encrypted and non-block-multiple files, and recovers the member's write state from its entry:
+files (an `Encryption` byte that is not `0`, or a length that is not a block multiple), and recovers the member's write state from its entry:
 
 - The member's data block count is `ceil(Size / BlockSize)`. The last data block is **pending** if
   `Size` is not a block multiple: the new bytes are written into its unused tail first, in place, and
