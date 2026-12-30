@@ -137,7 +137,7 @@ Each record represents a complete function call with entry/exit information.
 | args_count | varint |
 | args | args_count × (`varname_id: varint`, `value_len: varint`, `value: streaming CBOR`) |
 | return_value_len | varint |
-| return_value | streaming CBOR (or the VoidReturn marker) |
+| return_value | streaming CBOR (or the VoidReturn or NotObserved marker) |
 | raised_exception_len | varint |
 | raised_exception | streaming CBOR, zero-length when the call returned normally |
 | children_count | varint |
@@ -148,6 +148,26 @@ byte `0xFF` — as its `return_value`, with `return_value_len` 1; a returned
 value is its streaming CBOR. A writer whose API spells "no value" as a none
 value (the Rust `TraceWriter`'s `ValueRecord::None`) writes the marker for it,
 so the same call reads back the same way from either writer.
+
+**☐ A call whose return value was not observed carries the NotObserved marker** — the single
+byte `0xFE` — as its `return_value`, with `return_value_len` 1. A recorder writes it when it
+knows that it can't know the value: a shell, for example, gives no way to read the status of
+`return $(cmd)` except to run `cmd` again, and a recorder MUST NOT evaluate an expression that
+has side effects a second time to obtain a value. The marker says something other than
+VoidReturn, which says that the call returned nothing. No value begins with this byte: CBOR
+reserves it ([RFC 8949 §3](https://www.rfc-editor.org/rfc/rfc8949#section-3), major type 7 with
+additional information 30). A reader MUST show such a return as not observed, never as void,
+zero or a missing record. `ct-print --json` and the other JSON modes print `returnNotObserved:
+true` on the call and no return value, and omit the field otherwise. A call that exits by an
+exception carries VoidReturn, never NotObserved: a reader MUST refuse a record that has the
+NotObserved marker and a non-empty `raised_exception`, naming the stream and the record. The
+marker is allowed only in a container that declares `FLAG_EXT_HAS_UNOBSERVED_RETURNS`
+(`internal-files.md` §"Extended flags (`flags_ext`)"), so a reader built before it refuses the
+container by name. A reader MUST refuse the marker in a container that doesn't declare the bit,
+naming the bit. Tests: a container with one not-observed, one void and one numeric return reads
+back as three different answers from every reader; the marker without the bit is refused; a
+reader that doesn't implement the bit refuses the container, naming it. _Design choice,
+2026-12-30._
 
 **A call that exits by an exception** carries the exception value, as streaming CBOR, in
 `raised_exception`, and the VoidReturn marker as its `return_value`: it returned nothing. A writer
@@ -427,7 +447,7 @@ Call records are not tagged events — each record is a complete function call w
 | `args_count` | varint | Number of arguments |
 | `args` | args_count × (`varname_id: varint`, `value_len: varint`, `value: streaming CBOR`) | One entry per argument — see §"Call Stream (`calls.dat`)" |
 | `return_value_len` | varint | Byte length of `return_value` |
-| `return_value` | streaming CBOR (or VoidReturn marker) | Return value |
+| `return_value` | streaming CBOR (or the VoidReturn or NotObserved marker) | Return value |
 | `raised_exception_len` | varint | Byte length of `raised_exception`; 0 when none |
 | `raised_exception` | streaming CBOR | Present if call ended with unhandled raise |
 | `children_count` | varint | Number of child calls |

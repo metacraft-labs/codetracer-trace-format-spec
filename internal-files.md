@@ -960,7 +960,11 @@ body starts at byte 12. Versions 6 to 8 always carry it, `0` included.
   flags_ext bit 4     -- FLAG_EXT_SEEDED_STATIC_HASH: every S3 index member has
                          the header block of ctfs-keyed-families.md §5.8.5
                          (not yet built)
-  flags_ext bits 5-31 -- reserved
+  flags_ext bit 5     -- FLAG_EXT_HAS_UNOBSERVED_RETURNS: a call record's
+                         return_value may be the NotObserved marker (0xFE);
+                         see trace-events.md §"Call Stream (`calls.dat`)"
+                         (not yet built)
+  flags_ext bits 6-31 -- reserved
 ```
 
 Requirements:
@@ -976,7 +980,8 @@ Requirements:
   stream-presence bits, every allocated extended bit changes what a stream may
   contain or how a member is laid out (bits 0 and 3 each admit a step-stream
   tag, bit 1 an MCR event type, bit 2 a thread record that is not an event of
-  the program, bit 4 another layout of the S3 index), so a
+  the program, bit 4 another layout of the S3 index, bit 5 a return marker that
+  is no CBOR value), so a
   reader that ignored one it does not know would misdecode the stream. A
   reader refuses a container whose `flags_ext` carries a bit it does not
   implement, naming the bits, and SHOULD also name the bits it implements,
@@ -1038,6 +1043,14 @@ Requirements:
   in a container that does not declare the bit, naming the member: it is in the
   headerless layout. A reader built before the bit refuses the container at open,
   so it never looks a key up in a layout it would misread. As with bit 1,
+  readers come before writers.
+* **Bit 5 is a capability declared at open.** It says that a call record MAY
+  carry the NotObserved marker (`trace-events.md`), not that one does. A
+  recorder that may meet a return value it can't observe declares it before the
+  first record, and a writer MUST refuse the marker in a trace that did not. A
+  container that declared it and carries no marker is well-formed. A writer that
+  copies call records into a new container (a repack, a slice, an export)
+  declares the bit there when a copied record carries the marker. As with bit 1,
   readers come before writers.
 * **`meta.dat` is written once, at open, and is complete then.** Every field
   and every flag is fixed before the first record. A writer MUST refuse a
@@ -1268,6 +1281,8 @@ missing or malformed value. Rationale and migration roadmap:
 - **v8.3** (2026-12-30, not yet built) -- allocated `flags_ext` bit 3
   `FLAG_EXT_HAS_LOGICAL_CONTEXTS` and bit 4 `FLAG_EXT_SEEDED_STATIC_HASH`, on
   the same terms as bit 1.
+- **v8.4** (2026-12-30, not yet built) -- allocated `flags_ext` bit 5
+  `FLAG_EXT_HAS_UNOBSERVED_RETURNS`, on the same terms as bit 1.
 
 ### Extended Fields (flags bitmask)
 
