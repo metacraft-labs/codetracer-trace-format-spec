@@ -1005,9 +1005,9 @@ Requirements:
   `meta.dat` is written at open and never rewritten, so a crashed recording
   would otherwise hold a sealed chunk with tag 8 under a `meta.dat` that
   makes its readers refuse it.
-* **Bit 1 is a capability declared at open** (version 8). It says that the
-  MCR per-thread event streams MAY contain `evSyncOrderedAtomic` (type 141),
-  not that they do; the event's layout and its expansion into an acquire and
+* **Bit 1 is a capability declared at open** (versions 6 to 8). It says
+  that the MCR per-thread event streams MAY contain `evSyncOrderedAtomic`
+  (type 141), not that they do; the event's layout and its expansion into an acquire and
   release pair are normative in `codetracer-specs`
   `spec/Recording-Backends/Multi-Core-Recorder/Multi-Core-Recorder.md`
   §9.2.1, "Ordered-atomic trace event". A recorder that may write the event
@@ -1398,10 +1398,11 @@ missing or malformed value. Rationale and migration roadmap:
   v7 included; fixtures are regenerated.
 - **v8.1** (2026-12-24) -- allocated `flags_ext` bit 1
   `FLAG_EXT_MCR_ORDERED_ATOMIC_EVENTS` (§ "Extended flags (`flags_ext`)").
-  No layout change and no version change: an unknown extended bit is
-  already refused by every reader, so a reader that predates the bit
-  refuses a recording that declares it, naming the bit, and a recording
-  that does not declare it is unchanged.
+  It is valid in every version that carries `flags_ext` (6 to 8), and a
+  writer of any of them may set it. No layout change and no version change:
+  an unknown extended bit is already refused by every reader, so a reader
+  that predates the bit refuses a recording that declares it, naming the bit,
+  and a recording that does not declare it is unchanged.
 - **v8.2** (2026-12-28, not yet built) -- allocated `flags_ext` bit 2
   `FLAG_EXT_STEPS_CHUNK_THREAD`, on the same terms as bit 1.
 - **v8.3** (2026-12-30, not yet built) -- allocated `flags_ext` bit 3
