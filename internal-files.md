@@ -34,6 +34,7 @@ any member below joins that order, and MUST itself be a function of its entries 
 | Member | What it is | Written | Live readers | Notes |
 |---|---|---|---|---|
 | `meta.dat` | binary metadata | once, at open | yes | never rewritten, but for bit 6 of `flags_ext` (§"Extended flags") |
+| `recstate` | the recording state: which recorded processes ended early or left a gap, and how the recording ended (§"Recording state (`recstate`)") | its header at open, right after `meta.dat`; its entries live, append-only; the end entry at close, last | yes | optional; exists only in a container whose `meta.dat` was opened with bit 6 of `flags_ext` set, or that was built from one. Not yet built |
 | `steps.dat`, `values.dat`, `calls.dat`, `events.dat`, `spans.dat` | chunked compressed streams | live, append-only (P1); `calls.dat` in call-key order, so in practice at close | yes | monotonic streams; only `Size` and `MapBlock` change in place |
 | `entry.dat` | the recorded program entry ([recorded-entry-identity.md](recorded-entry-identity.md)) | once, at close, last | no | optional |
 
@@ -1087,6 +1088,99 @@ Requirements:
   (Stream-presence bits 8-13 and 15 are hints decided at open from what the
   writer will create; see §"Stream-presence flags are a hint, not a gate".)
 
+### Recording state (`recstate`)
+
+Bit 6 of `flags_ext` says that a container is unfinished. `recstate` says why and where. Not yet built.
+
+A writer that sets the bit creates `recstate` right after `meta.dat`, before the first record. A
+container that does not have the member says nothing about its state beyond the bit.
+
+All integers are little-endian. The member is a 16-byte header, then entries of 48 bytes each:
+
+```
+Header (16 bytes)
+  [4 bytes]  magic            "CTRS"
+  [1 byte]   version          1
+  [1 byte]   entry_size       48
+  [2 bytes]  reserved         0
+  [8 bytes]  opened_at        microseconds since 1970; 0 = not known
+
+Entry, kind 1: one process image (48 bytes)
+  [2 bytes]  known            bit 0 process, 1 image, 2 thread, 3 last_event,
+                              4 first_missing_turn, 5 first_turn_held_again,
+                              6 pid; bits 7-15 are 0
+  [1 byte]   reserved         0
+  [1 byte]   kind             1
+  [4 bytes]  process          the process's number in the recording
+  [4 bytes]  image            the process image's number; rises at each exec
+  [4 bytes]  pid
+  [4 bytes]  thread           the recorded thread of last_event
+  [1 byte]   ended            0 not known, 1 exited, 2 killed by a signal,
+                              3 stopped by the recorder, 4 still running
+  [1 byte]   signal           the signal if ended is 2, else 0
+  [1 byte]   gap              0 can't tell, 1 no gap, 2 gap
+  [1 byte]   turn_order       0 not known, 1 the process's own order,
+                              2 an order shared between processes
+  [8 bytes]  last_event       the global event id of the last whole event
+  [8 bytes]  first_missing_turn
+  [8 bytes]  first_turn_held_again
+
+Entry, kind 2: the end (48 bytes)
+  [2 bytes]  known            bit 0 status; bits 1-15 are 0
+  [1 byte]   reserved         0
+  [1 byte]   kind             2
+  [1 byte]   state            2 closed by a recovery, 3 finished by the recorder
+  [1 byte]   reason           0 not known, 1 the program ended, 2 stopped on
+                              request, 3 the recorder refused to go on, 4 the
+                              recorder failed, 5 the recorder was killed,
+                              6 closed as a slice; the recording goes on in the
+                              next container
+  [1 byte]   gaps_examined    0 not known, 1 every process image was examined
+  [1 byte]   reserved         0
+  [4 bytes]  status           the exit status the recorder returned (i32)
+  [4 bytes]  entries          the number of entries before this one
+  [8 bytes]  closed_at        microseconds since 1970; 0 = not known
+  [24 bytes] reserved         0
+```
+
+A **turn** is a number that a recorder gives to an operation whose order replay reproduces. A **gap**
+is a missing turn with a later turn of the same order held. Turns lost at the end of an order leave no
+gap, so they show only in `ended` and `last_event`.
+
+Requirements:
+
+* **The member is only appended to.** Neither the header nor an entry changes after it was written, so
+  `Size` grows with every change, and the rules for a member's last data block (`ctfs-container.md`
+  §6, "What Is Mutated In Place, And What A Cache May Keep") are all a cache needs.
+* **Entries of kind 1.** A writer appends one for each gap of a process image, and one for each
+  image that did not exit by itself, gap or not. A gap in a shared order concerns every process that
+  uses it: each process still running gets an entry with `ended` 4, `gap` 2 and `turn_order` 2. An
+  image that the recorder could not examine gets an entry with `gap` 0. A writer may append an entry
+  as soon as it knows of the end of the image. The records that the entry names MUST be published
+  before it. A later entry for the same process, image, `turn_order` and `first_missing_turn` replaces
+  the earlier one: the same turn number can stand in both orders. An entry without a known
+  `first_missing_turn` is replaced by any later entry for its image.
+* **The end entry** is the last entry, and there is at most one. A writer appends it after
+  everything else and before it clears bit 6. A recorder writes `state` 3. `state` 2 occurs only in
+  a new container that a recovery wrote. A writer sets `gaps_examined` only when it has examined
+  every process image it knows of, after it has read all their events.
+* **What is not known.** A field whose `known` bit is clear is written as 0, and a reader MUST ignore
+  it and MUST NOT show it as a value: 0 is a valid process, image and turn.
+* **When no entry means no gap.** A process image without an entry has no gap if bit 6 is clear,
+  the member ends with an end entry, and that entry's `gaps_examined` is 1. In every other
+  case the absence of an entry says nothing, and a reader MUST NOT report that there is no gap.
+* **Reading it with bit 6.** With the bit set, the container is unfinished whatever `recstate`
+  says, also when it has an end entry, and a member that is absent, empty or damaged means that nothing is
+  known. With the bit clear, a reader takes the `Size` of `recstate` from the root region that it read after
+  `meta.dat` (§"Extended flags (`flags_ext`)", bit 6). If the member then has no end entry, or
+  `entries` is not the number of entries before it, the container is damaged, and the reader refuses it, naming the member. A
+  container with the bit clear and no `recstate` doesn't say whether it was finished.
+* **Unknown values.** A reader refuses an unknown `version` or `entry_size` where it would use the
+  member; with bit 6 set it then knows only that the container is unfinished. It skips an entry of an unknown kind, says that it did, and
+  treats `gaps_examined` as 0. An unknown `reason` or `ended` reads as not known.
+* **Copies.** A writer that builds a new container from an existing one (a slice, an export, a repack)
+  copies the member unchanged into every container it writes and appends nothing.
+
 ### Two classes of flag bit
 
 The `flags` word conflates two things a reader must NOT treat alike:
@@ -1314,7 +1408,8 @@ missing or malformed value. Rationale and migration roadmap:
 - **v8.5** (2026-12-31, not yet built) -- allocated `flags_ext` bit 6
   `FLAG_EXT_RECORDING_UNFINISHED`. A reader that predates the bit refuses an
   unfinished container, naming the bit. A finished container is unchanged,
-  since the bit is clear in it.
+  since the bit is clear in it. The member `recstate` (§"Recording state (`recstate`)")
+  goes with the bit.
 
 ### Extended Fields (flags bitmask)
 
@@ -1830,3 +1925,4 @@ the git history of `codetracer-trace-format-spec`.
 | 2026-10-07 | **Scope, and the MCR material moved out** (owner decision 2026-10-07; `codetracer-specs/issues/2026-10-07-ctfs-root-directory-growth-landed-without-a-spec-change.md`). A scope note at the head says this document covers the container and the records of the open-source recorders, not how MCR uses CTFS. "Multi-Core Recorder (MCR) Traces" (the member table, cross-OS portability, thread streams, snapshot payloads, checkpoint packing, `cp0.regs`, `cp0.mem`, `cp0.fsbase`, `cp0.maps`, `debug.dat`), "Native Recorder Files" (`filemap.bin`, `platform.bin`, `mmap.bin`) and the `threads.ns` / `slc-mwr.ns` / `slc-mrd.ns` rows of the namespace summary moved to `codetracer-specs` `spec/Trace-Files/CTFS-Binary-Format.md`; each section left a pointer saying where. The `meta.dat` MCR field block stays, because every `meta.dat` reader parses it. New: the live append order for a variable-size record table. |
 | 2026-10-12 | **`meta.dat` version 7: exact kinds for stderr, programs, the environment and directory changes** (`trace-events.md` § "EventLogKind (u8 enum)"). Ten `EventLogKind` values are allocated, 14-23: `WriteStderr`, `Exec`, `ReadEnv`, `WriteEnv`, `Stat`, `CreateDir`, `RemoveDir`, `RemoveFile`, `Rename`, `ChangeDir`, from a survey of every recorder's use of `WriteOther`, of `WriteFile` for directory changes and of reads it recorded nothing for. A recorder uses `WriteOther`/`ReadOther` only when no kind fits. No layout changes; the version moves so that a v6 reader refuses a v7 trace at open. |
 | 2026-10-15 | **The interning tables are carried all four or none** (§"Interning Tables"). The section said the four tables are "always created together", as rationale; it is now a MUST for writers and readers. A writer refuses to finish a container holding some but not all of the eight members, and a reader refuses to open one, naming the members carried and missing; a container with none is valid. The Nim reader used to answer a missing table as empty while the Rust readers refused the container, and two converted fixtures carrying `paths.dat` alone passed every check made through the Nim reader. |
+| 2026-12-31 | **`recstate`, the recording state** (§"Recording state (`recstate`)"; not yet built). An append-only member that goes with bit 6 of `flags_ext`: one entry for each recorded process image that ended early or has a gap, and an end entry. It names the three conditions under which the absence of an entry means that there is no gap. No existing member changes. |
