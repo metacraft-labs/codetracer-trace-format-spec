@@ -1078,7 +1078,11 @@ Requirements:
     wherever it presents it. A writer that builds a new container from an
     unfinished one (a slice, an export, a repack) sets the bit there and never
     clears it. A recovery writes a new container and leaves the unfinished one
-    as it is.
+    as it is. The new container keeps the bit unless no member or declaration
+    that a reader needs is missing, and it has no gap (§"Recording state
+    (`recstate`)") that isn't followed by a recorded start from which replay can
+    go on. A recovery that writes only what lies before the first missing turn
+    leaves no gap.
   - As with bit 1, readers come before writers.
 * **`meta.dat` is written once, at open, and is complete then.** Every field
   and every flag is fixed before the first record, except that bit 6 of
