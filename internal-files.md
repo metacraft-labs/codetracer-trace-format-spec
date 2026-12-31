@@ -33,7 +33,7 @@ any member below joins that order, and MUST itself be a function of its entries 
 
 | Member | What it is | Written | Live readers | Notes |
 |---|---|---|---|---|
-| `meta.dat` | binary metadata | once, at open | yes | never rewritten (§"Extended flags") |
+| `meta.dat` | binary metadata | once, at open | yes | never rewritten, but for bit 6 of `flags_ext` (§"Extended flags") |
 | `steps.dat`, `values.dat`, `calls.dat`, `events.dat`, `spans.dat` | chunked compressed streams | live, append-only (P1); `calls.dat` in call-key order, so in practice at close | yes | monotonic streams; only `Size` and `MapBlock` change in place |
 | `entry.dat` | the recorded program entry ([recorded-entry-identity.md](recorded-entry-identity.md)) | once, at close, last | no | optional |
 
@@ -964,7 +964,10 @@ body starts at byte 12. Versions 6 to 8 always carry it, `0` included.
                          return_value may be the NotObserved marker (0xFE);
                          see trace-events.md §"Call Stream (`calls.dat`)"
                          (not yet built)
-  flags_ext bits 6-31 -- reserved
+  flags_ext bit 6     -- FLAG_EXT_RECORDING_UNFINISHED: the recorder has not
+                         finished this container; members may be missing or
+                         not yet final (not yet built)
+  flags_ext bits 7-31 -- reserved
 ```
 
 Requirements:
@@ -981,7 +984,7 @@ Requirements:
   contain or how a member is laid out (bits 0 and 3 each admit a step-stream
   tag, bit 1 an MCR event type, bit 2 a thread record that is not an event of
   the program, bit 4 another layout of the S3 index, bit 5 a return marker that
-  is no CBOR value), so a
+  is no CBOR value, bit 6 which members and declarations it may miss), so a
   reader that ignored one it does not know would misdecode the stream. A
   reader refuses a container whose `flags_ext` carries a bit it does not
   implement, naming the bits, and SHOULD also name the bits it implements,
@@ -1052,8 +1055,33 @@ Requirements:
   copies call records into a new container (a repack, a slice, an export)
   declares the bit there when a copied record carries the marker. As with bit 1,
   readers come before writers.
+* **Bit 6 is a state, not a capability.** Set, it says that the recorder is
+  still writing the container, or ended before it finished it. A member that is
+  written at the end may be missing, and a declaration that is made at the end
+  may not have been made: a reader MUST NOT take "not declared" for "did not
+  happen".
+  - A writer sets it at open, before the first record, and only when its caller
+    asks for it. A recorder asks for it only if every path on which it finishes
+    a container clears it: older readers refuse a container that keeps the bit.
+  - The recorder clears it as its last write, after everything else has been
+    written and published without an error. It writes the one byte at offset 8
+    of `meta.dat` in place. This is the only change ever made to `meta.dat`.
+  - A container without the bit isn't thereby finished: recorders that don't use
+    the bit never set it.
+  - A reader takes a container as no longer unfinished only from a root region
+    that it read after the `meta.dat` in which it found the bit clear.
+    Otherwise it could show old sizes as a finished recording. So a reader that
+    finds the bit clear in a container that may still be written, at the first
+    open or at a refresh, reads the root region once more.
+  - A reader that implements the bit says that the recording is unfinished
+    wherever it presents it. A writer that builds a new container from an
+    unfinished one (a slice, an export, a repack) sets the bit there and never
+    clears it. A recovery writes a new container and leaves the unfinished one
+    as it is.
+  - As with bit 1, readers come before writers.
 * **`meta.dat` is written once, at open, and is complete then.** Every field
-  and every flag is fixed before the first record. A writer MUST refuse a
+  and every flag is fixed before the first record, except that bit 6 of
+  `flags_ext` is cleared at the end. A writer MUST refuse a
   call that would change one after that -- setting the working directory or
   the arguments, enabling a capability -- rather than rewrite the member.
   (Stream-presence bits 8-13 and 15 are hints decided at open from what the
@@ -1283,6 +1311,10 @@ missing or malformed value. Rationale and migration roadmap:
   the same terms as bit 1.
 - **v8.4** (2026-12-30, not yet built) -- allocated `flags_ext` bit 5
   `FLAG_EXT_HAS_UNOBSERVED_RETURNS`, on the same terms as bit 1.
+- **v8.5** (2026-12-31, not yet built) -- allocated `flags_ext` bit 6
+  `FLAG_EXT_RECORDING_UNFINISHED`. A reader that predates the bit refuses an
+  unfinished container, naming the bit. A finished container is unchanged,
+  since the bit is clear in it.
 
 ### Extended Fields (flags bitmask)
 

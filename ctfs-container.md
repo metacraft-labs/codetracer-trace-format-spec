@@ -23,7 +23,7 @@ measured against them.
 | # | Goal | Description |
 |---|------|-------------|
 | G1 | Self-contained, no sidecars | All metadata in binary format within the container; no external files or JSON. Progress and every index live in members (§6, "Live progress"). The live coordination page (§6) is shared memory that exists only while the container is written and holds nothing the closed file lacks; it is not a sidecar. |
-| G2 | Append-mostly, and nothing moves | Data is appended and never rewritten. The only in-place updates are the ones §6 "What is mutated in place" lists: an entry's words, a keyed member's record words (§7a), a member's partial last block, an unfilled mapping slot, and a namespace's root slots (§8). No block is ever relocated: a block number, once published, names the same block for the life of the container (§1, "The root directory is fixed at creation"). |
+| G2 | Append-mostly, and nothing moves | Data is appended and never rewritten. The only in-place updates are the ones §6 "What is mutated in place" lists: an entry's words, a keyed member's record words (§7a), a member's partial last block, an unfilled mapping slot, a namespace's root slots (§8), and one flag bit of `meta.dat` (§6). No block is ever relocated: a block number, once published, names the same block for the life of the container (§1, "The root directory is fixed at creation"). |
 | G3 | Single writer per member, lock-free | Each member has one writer. The only shared mutable state is block allocation (`NextFreeBlock`) and, under a multi-process writer architecture, the root state (§6, "Writer architectures"). Only atomic fetch-and-add and atomic stores; no locks, mutexes or CAS retry loops. |
 | G4 | Live out-of-process readers | Readers in other processes follow a container while it is written. A reader on the writer's machine attaches to the live coordination page and sees each published value whole; a reader that cannot attach follows seal-published state under a stated torn-read rule; a closed file is static (§6, "In-place record publication"). No block is relocated. |
 | G5 | Crash durability at seal granularity | A writer whose process dies leaves a container that reads correctly through its last sealed chunk (§6, "Durability"). |
@@ -1475,19 +1475,23 @@ block's **content** can still change in place, in exactly these cases:
 | A keyed member's record blocks | a record's in-place words, at seals (§7a) | the keyed member's writer |
 | A keyed member's index blocks | only the words its realization names as updated in place: fill-once slots, node words, root slots ([ctfs-keyed-families.md](ctfs-keyed-families.md) §4.3), and the slots a split's hole fill rewrites (§5.8.0 there) | the keyed member's writer |
 | A namespace's page 0 | the root slots (§8) | the namespace's writer |
+| The first data block of `meta.dat` | bit 6 of `flags_ext` is cleared, once, as the recorder's last write (`internal-files.md` §"Extended flags (`flags_ext`)") | the recorder |
 
 Everything else is written once. So a cache keyed by block number:
 
 - MAY keep a data block of a member for good once that block lies wholly below an observed `Size` of
-  the member, except a block of the kinds in rows 4 to 6 of the table;
+  the member, except a block of the kinds in rows 4 to 7 of the table;
 - MAY keep a mapping block, but only its non-zero slots: a slot it holds as `0` must be re-read;
 - MAY keep a filled fill-once slot of a keyed member's index for good, by the same argument;
 - MUST re-read the root region, a member's last partial data block, the record and index blocks a
-  keyed member's realization updates in place, and a namespace's page 0 at every refresh.
+  keyed member's realization updates in place, a namespace's page 0, and the first data block of a
+  `meta.dat` that had bit 6 of `flags_ext` set, at every refresh.
 
 The same rules apply to a container that is closed but can still be appended to (§5). A remote or
 partial cache (`.ctp`, an HTTP block cache, a RAM cache) of such a container re-reads the root region
-when it revalidates, and drops the changeable blocks of every member whose `Size` changed.
+when it revalidates, and drops the changeable blocks of every member whose `Size` changed. The size of
+`meta.dat` never changes, so while bit 6 of its `flags_ext` is set, the cache drops its first data block at
+every revalidation.
 
 ### Dead Space (normative)
 
@@ -1641,8 +1645,8 @@ Concretely:
 
 1. **At open** -- at the latest, before the recording's first record -- the writer writes the whole
    root region, with its final header (§1), and `meta.dat`, complete: `meta.dat` is never rewritten,
-   so every field and flag in it is fixed at open (`internal-files.md` §"Extended flags
-   (`flags_ext`)"). A keyed member is created, with its header if its realization has one (§7a), no
+   so every field and flag in it is fixed at open, except the one bit that says that the recording is
+   unfinished (`internal-files.md` §"Extended flags (`flags_ext`)"). A keyed member is created, with its header if its realization has one (§7a), no
    later than its first record.
 2. **When a chunk of a Chunked Compressed Table seals** (§7: it reaches `chunk_size` records), the
    writer writes, within its publication window of the seal (rule 6): the chunk's bytes to their data blocks,
@@ -2356,7 +2360,8 @@ reads that entry's slot. A fetched block is written to a slot first (a free slot
 the end of `blocks.dat`), and its entry is then inserted at its sorted position: an entry never
 names a slot whose bytes are not written. Eviction removes the entry first and only then makes
 its slot free for reuse. `permanent.idx` is a sorted array of the remote block numbers (`u64`)
-that eviction skips. Blocks are fetched on demand and cached to disk, with an LRU RAM layer on top (default 256MB). Remote block numbers are stable, because no block ever moves (§1). Which cached blocks stay valid when the remote container is still being written, or is appended to after it closed, is §6, "What is mutated in place, and what a cache may keep".
+that eviction skips. The first data block of a `meta.dat` whose unfinished bit is set (bit 6 of `flags_ext`,
+`internal-files.md`) is not listed there and is fetched again at every revalidation (§6). Blocks are fetched on demand and cached to disk, with an LRU RAM layer on top (default 256MB). Remote block numbers are stable, because no block ever moves (§1). Which cached blocks stay valid when the remote container is still being written, or is appended to after it closed, is §6, "What is mutated in place, and what a cache may keep".
 
 A `.ctp` caches one remote container and is bound to it. It records the remote's `recording_id`
 (`internal-files.md`) and the validator the source gives for the container's bytes: an HTTP `ETag`,
