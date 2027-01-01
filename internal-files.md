@@ -33,7 +33,7 @@ any member below joins that order, and MUST itself be a function of its entries 
 
 | Member | What it is | Written | Live readers | Notes |
 |---|---|---|---|---|
-| `meta.dat` | binary metadata | once, at open | yes | never rewritten, but for bit 6 of `flags_ext` (§"Extended flags") |
+| `meta.dat` | binary metadata | once, at open | yes | never rewritten, but for bits 6 and 7 of `flags_ext` (§"Extended flags") |
 | `recstate` | the recording state: which recorded processes ended early or left a gap, and how the recording ended (§"Recording state (`recstate`)") | its header at open, right after `meta.dat`; its entries live, append-only; the end entry at close, last | yes | optional; exists only in a container whose `meta.dat` was opened with bit 6 of `flags_ext` set, or that was built from one. Not yet built |
 | `steps.dat`, `values.dat`, `calls.dat`, `events.dat`, `spans.dat` | chunked compressed streams | live, append-only (P1); `calls.dat` in call-key order, so in practice at close | yes | monotonic streams; only `Size` and `MapBlock` change in place |
 | `entry.dat` | the recorded program entry ([recorded-entry-identity.md](recorded-entry-identity.md)) | once, at close, last | no | optional |
@@ -968,7 +968,10 @@ body starts at byte 12. Versions 6 to 8 always carry it, `0` included.
   flags_ext bit 6     -- FLAG_EXT_RECORDING_UNFINISHED: the recorder has not
                          finished this container; members may be missing or
                          not yet final (not yet built)
-  flags_ext bits 7-31 -- reserved
+  flags_ext bit 7     -- FLAG_EXT_SEVERAL_STARTS: the recording has more than
+                         one start; between two of them its order may have a
+                         gap (not yet built)
+  flags_ext bits 8-31 -- reserved
 ```
 
 Requirements:
@@ -985,7 +988,8 @@ Requirements:
   contain or how a member is laid out (bits 0 and 3 each admit a step-stream
   tag, bit 1 an MCR event type, bit 2 a thread record that is not an event of
   the program, bit 4 another layout of the S3 index, bit 5 a return marker that
-  is no CBOR value, bit 6 which members and declarations it may miss), so a
+  is no CBOR value, bit 6 which members and declarations it may miss, bit 7 whether the order of
+  events runs through), so a
   reader that ignored one it does not know would misdecode the stream. A
   reader refuses a container whose `flags_ext` carries a bit it does not
   implement, naming the bits, and SHOULD also name the bits it implements,
@@ -1066,7 +1070,8 @@ Requirements:
     a container clears it: older readers refuse a container that keeps the bit.
   - The recorder clears it as its last write, after everything else has been
     written and published without an error. It writes the one byte at offset 8
-    of `meta.dat` in place. This is the only change ever made to `meta.dat`.
+    of `meta.dat` in place, and keeps bit 7 as it is. This and the setting of bit 7 are the only changes ever
+    made to `meta.dat`.
   - A container without the bit isn't thereby finished: recorders that don't use
     the bit never set it.
   - A reader takes a container as no longer unfinished only from a root region
@@ -1084,9 +1089,21 @@ Requirements:
     go on. A recovery that writes only what lies before the first missing turn
     leaves no gap.
   - As with bit 1, readers come before writers.
+* **Bit 7 is a state, not a capability.** Set, it says that the container may hold more than one start: a
+  complete state from which a replay can begin. An MCR recording gets a second one at a cut or after a gap. The
+  member that lists them, `starts`, is normative in `codetracer-specs`
+  `spec/Recording-Backends/Multi-Core-Recorder/MCR-Recording-Epoch-Starts.md`.
+  *Design choice, 1 January 2027, made by agents.*
+  - The recorder sets it before it writes the second start, in place, in the one byte at offset 8 of
+    `meta.dat`, and keeps bit 6 as it is. It is never cleared. A writer that builds a new container sets
+    it there when it takes over more than one start.
+  - A recorder killed between the bit and the second start leaves a container with the bit and one start. That
+    is well-formed. A reader that implements the bit counts the starts in the member and doesn't rely on the bit.
+  - A reader that doesn't implement it refuses the container by the rule above: it would run across a gap.
+  - As with bit 1, readers come before writers.
 * **`meta.dat` is written once, at open, and is complete then.** Every field
   and every flag is fixed before the first record, except that bit 6 of
-  `flags_ext` is cleared at the end. A writer MUST refuse a
+  `flags_ext` is cleared at the end and bit 7 may be set while recording. A writer MUST refuse a
   call that would change one after that -- setting the working directory or
   the arguments, enabling a capability -- rather than rewrite the member.
   (Stream-presence bits 8-13 and 15 are hints decided at open from what the
@@ -1415,6 +1432,9 @@ missing or malformed value. Rationale and migration roadmap:
   unfinished container, naming the bit. A finished container is unchanged,
   since the bit is clear in it. The member `recstate` (§"Recording state (`recstate`)")
   goes with the bit.
+- **v8.6** (2027-01-01, not yet built) -- allocated `flags_ext` bit 7
+  `FLAG_EXT_SEVERAL_STARTS`. A reader that predates the bit refuses a container
+  with several starts, naming the bit. Every other container is unchanged.
 
 ### Extended Fields (flags bitmask)
 
@@ -1931,3 +1951,4 @@ the git history of `codetracer-trace-format-spec`.
 | 2026-10-12 | **`meta.dat` version 7: exact kinds for stderr, programs, the environment and directory changes** (`trace-events.md` § "EventLogKind (u8 enum)"). Ten `EventLogKind` values are allocated, 14-23: `WriteStderr`, `Exec`, `ReadEnv`, `WriteEnv`, `Stat`, `CreateDir`, `RemoveDir`, `RemoveFile`, `Rename`, `ChangeDir`, from a survey of every recorder's use of `WriteOther`, of `WriteFile` for directory changes and of reads it recorded nothing for. A recorder uses `WriteOther`/`ReadOther` only when no kind fits. No layout changes; the version moves so that a v6 reader refuses a v7 trace at open. |
 | 2026-10-15 | **The interning tables are carried all four or none** (§"Interning Tables"). The section said the four tables are "always created together", as rationale; it is now a MUST for writers and readers. A writer refuses to finish a container holding some but not all of the eight members, and a reader refuses to open one, naming the members carried and missing; a container with none is valid. The Nim reader used to answer a missing table as empty while the Rust readers refused the container, and two converted fixtures carrying `paths.dat` alone passed every check made through the Nim reader. |
 | 2026-12-31 | **`recstate`, the recording state** (§"Recording state (`recstate`)"; not yet built). An append-only member that goes with bit 6 of `flags_ext`: one entry for each recorded process image that ended early or has a gap, and an end entry. It names the three conditions under which the absence of an entry means that there is no gap. No existing member changes. |
+| 2027-01-01 | **Bit 7 of `flags_ext`, several starts** (§"Extended flags (`flags_ext`)"; not yet built). Set in place before a recording gets its second start, never cleared. `ctfs-container.md` §6: a cache reads the first data block of `meta.dat` again when the container has grown. |
