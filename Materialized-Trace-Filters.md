@@ -49,6 +49,10 @@ operational realities make "capture everything" the wrong default:
    production environments need a built-in way to redact sensitive values
    while preserving the trace's structural shape.
 
+   A value pattern goes by a name. It doesn't see a secret under another
+   name or inside another value, so a filtered trace can still hold secrets;
+   share it with the same care as the program's own data.
+
 This document specifies a **cross-language filter mechanism** that addresses
 both concerns. The Python recorder already ships an implementation that
 satisfies most of this design (see
