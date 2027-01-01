@@ -1703,10 +1703,10 @@ Concretely:
    on a full disk, the writer MUST NOT write the entry of any member in that publication: the entries
    of the last publication that succeeded stay, and the file reads up to there. After an entry that
    can't be written it MUST NOT write the entry of an index that names data past the published `Size`.
-   The next publication tries again, blocks first. The close reports a failure that remained. This is
-   about the order of the writes; rule 5 says what a power loss may leave.
-   *Design choice, 2027-01-01.* ☐ Keyed members' seals don't check it yet. ☐ The Rust writer doesn't check
-   it yet.
+   The next publication tries again, blocks first; or the writer writes nothing more into the container
+   and every later call, the close included, reports the first failure. The close reports a failure that
+   remained. This is about the order of the writes; rule 5 says what a power loss may leave.
+   *Design choice, 2027-01-01, made by agents.* ☐ Keyed members' seals don't check it yet.
 
 A writer MAY write more often than this -- the Nim writer historically wrote every append through
 -- but not less, and not later than its window: the Rust writer kept every split stream in memory until `finish`, so a recording
