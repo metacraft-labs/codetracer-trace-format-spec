@@ -949,8 +949,8 @@ body starts at byte 12. Versions 6 to 8 always carry it, `0` included.
                          per-thread event streams may contain
                          evSyncOrderedAtomic (type 141), one stored event for
                          an acquire and release pair; layout and expansion:
-                         codetracer-specs Multi-Core-Recorder.md §9.2.1,
-                         "Ordered-atomic trace event"
+                         see "Ordered-atomic event (`evSyncOrderedAtomic`)"
+                         below
   flags_ext bit 2     -- FLAG_EXT_STEPS_CHUNK_THREAD: once a thread switch was
                          recorded, every later steps.dat chunk opens with a
                          ThreadSwitch; see trace-events.md §"Encoding Rules"
@@ -1011,10 +1011,9 @@ Requirements:
   makes its readers refuse it.
 * **Bit 1 is a capability declared at open** (versions 6 to 8). It says
   that the MCR per-thread event streams MAY contain `evSyncOrderedAtomic`
-  (type 141), not that they do; the event's layout and its expansion into an acquire and
-  release pair are normative in `codetracer-specs`
-  `spec/Recording-Backends/Multi-Core-Recorder/Multi-Core-Recorder.md`
-  §9.2.1, "Ordered-atomic trace event". A recorder that may write the event
+  (type 141), not that they do; §"Ordered-atomic event
+  (`evSyncOrderedAtomic`)" gives the event's layout and its expansion into an
+  acquire and release pair. A recorder that may write the event
   declares the bit before the first record, and a writer MUST refuse a
   type-141 event in a recording that did not, failing the call. A recording
   that declared it and wrote none is well-formed. A reader that walks MCR
@@ -1108,6 +1107,64 @@ Requirements:
   the arguments, enabling a capability -- rather than rewrite the member.
   (Stream-presence bits 8-13 and 15 are hints decided at open from what the
   writer will create; see §"Stream-presence flags are a hint, not a gate".)
+
+### Ordered-atomic event (`evSyncOrderedAtomic`)
+
+A container that declares bit 1 of `flags_ext` may hold this event, type 141, in
+its MCR per-thread event streams. One stored event stands for two: an acquire
+and the release that follows it.
+
+All integers are little-endian. Every event of these streams starts with the
+same 26-byte header; `size` counts the header and the payload:
+
+```
+Event header (26 bytes)
+  [2 bytes]  type
+  [4 bytes]  size
+  [4 bytes]  ct_tid
+  [8 bytes]  geid
+  [8 bytes]  tick
+```
+
+The stored event has a fixed size. Offsets count from its first byte:
+
+```
+evSyncOrderedAtomic (64 bytes)
+  0..25      header           type 141, size 64, ct_tid, geid g, tick t
+  26..33     address          u64
+  34..37     tag              u32 0x544F4154; a reader does not read it
+  38..41     index            u32
+  42..49     pre_value        u64
+  50..55     site_meta        6 bytes
+  56..63     turn             u64
+```
+
+A reader presents it as exactly these two events, in this order, and never as a
+type-141 event. Offsets count from the first byte of each:
+
+```
+Acquire (56 bytes)
+  0..25      header           type 1, size 56, the same ct_tid, geid g, tick t
+  26..55     payload          bytes 26..55 of the stored event, with the tag
+                              0x544F4154 written at 34..37
+
+Release (46 bytes)
+  0..25      header           type 2, size 46, the same ct_tid, geid g + 1,
+                              tick t + 1
+  26..33     address          as stored
+  34..37     tag              u32 0x544F4154, written by the reader
+  38..45     turn             as stored
+```
+
+The tag's bytes are `54 41 4F 54`. `g + 1` and `t + 1` wrap around at
+64 bits. Both events count: a stream with one stored event and nothing else
+has two events.
+
+A reader MUST refuse:
+
+- the event in a recording that does not declare bit 1, naming the event type
+  and the bit;
+- the event with a `size` other than 64, naming the size.
 
 ### Recording state (`recstate`)
 

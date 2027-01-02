@@ -100,9 +100,8 @@ TLS state block (the MCR "Set A" single-TLS-slot architecture,
 `MCR-Recorder-Architecture-Invariants.md` A1/A2). MCR's checkpoint+restore
 snapshots *every writable mapping* (heap, stack,
 `.bss`, `mmap`s) plus the `fs_base`/`gs_base` TLS pointers, and a seek restores the
-nearest checkpoint and re-executes forward to the exact tick
-(Multi-Core-Recorder.md §11–§12). So at any landing moment those structures hold
-**exactly** the values they held at that moment during recording; reading one is a
+nearest checkpoint and re-executes forward to the exact tick. So at any
+landing moment those structures hold **exactly** the values they held at that moment during recording; reading one is a
 field access — no stream decode, no index lookup, no scan whose cost grows with the
 recording.
 
